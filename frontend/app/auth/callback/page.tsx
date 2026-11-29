@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
@@ -14,7 +14,8 @@ export default function AuthCallback() {
 }
 
 function Callback() {
-  const { user, loading } = useAuth();
+  const { user, loading, profileError, retryProfile } = useAuth();
+  const slow = useSlow(loading);
   const router = useRouter();
   const params = useSearchParams();
   const raw = params.get("next") ?? "/dashboard";
@@ -23,6 +24,15 @@ function Callback() {
 
   useEffect(() => { if (!loading && user) router.replace(next); }, [loading, user, next, router]);
 
+  if (!providerError && !loading && !user && profileError) {
+    return (
+      <Shell>
+        <h1 className="text-[22px] font-bold tracking-[-0.02em]">You&apos;re signed in with GitHub</h1>
+        <p className="mt-2 text-[14.5px] text-label2">Codeway&apos;s server took too long to answer. Your sign-in is fine and nothing is lost. Try again in a moment.</p>
+        <button onClick={retryProfile} className="btn btn-primary mt-6 w-full">Try again</button>
+      </Shell>
+    );
+  }
   if (providerError || (!loading && !user)) {
     return (
       <Shell>
@@ -34,13 +44,25 @@ function Callback() {
       </Shell>
     );
   }
-  return <Waiting />;
+  return <Waiting slow={slow} />;
 }
 
-function Waiting() {
+/** True once waiting has gone on long enough to say so. */
+function useSlow(waiting: boolean) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setSlow(true), 6000);
+    return () => { clearTimeout(t); setSlow(false); };
+  }, [waiting]);
+  return slow;
+}
+
+function Waiting({ slow = false }: { slow?: boolean }) {
   return (
     <Shell>
       <div className="flex items-center gap-3 text-[15px] text-label2"><Loader2 size={18} className="animate-spin" />Signing you in…</div>
+      {slow && <p className="mt-3 text-[13px] text-label3">The server is slow to answer. Still trying, this can take a few seconds.</p>}
     </Shell>
   );
 }
