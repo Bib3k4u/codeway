@@ -49,14 +49,22 @@ Then:
 | Edit config | `sudo nano /opt/codeway/codeway.env`, then `sudo systemctl restart codeway` |
 | Stop / start | `./deploy/oracle/launch.sh stop` / `start` |
 
-## Self-hosted Postgres (`--postgres`)
+## Self-hosted Postgres (primary) with Neon as the fallback
 
-- Postgres 17 in Docker, reachable only from the server itself; password generated on the server (`/opt/codeway/db.env`).
-- `postgres.sh migrate` copies everything from Neon, then points the backend at the local database. The Neon settings
-  are saved, and `sudo bash /opt/codeway/postgres.sh use-neon` switches back.
-- Nightly backup at 02:30 (`pg_dump`), 7 kept on the server, each also uploaded to the private Object Storage bucket
-  `codeway-backups` through a write-only upload URL (`deploy/oracle/backup.env`, git-ignored; expires in a year).
-- Backup now: `sudo bash /opt/codeway/postgres.sh backup`. Restore: `sudo bash /opt/codeway/postgres.sh restore /opt/backups/<file>.dump`.
+The backend uses Postgres 18 on the server (Docker, `127.0.0.1` only, data in `/opt/codeway/pgdata`, same major version as Neon).
+Neon is kept as a copy that is refreshed every night and used automatically if the local database fails.
+
+- **Nightly, 02:30 India time** (`codeway-backup.timer`): back up the local database to `/opt/backups` (7 kept), then copy it to Neon in
+  one transaction, and compare every table's row count. The copy never runs while the backend is on Neon (Neon then has the newer data).
+- **Failover** (`codeway-db-watchdog.timer`, every minute): after 2 failed checks the Postgres container is restarted; after 4 the backend
+  is switched to Neon. It does **not** switch back by itself. Events are logged in `/opt/codeway/db-failover.log` and the journal (`codeway-db`).
+- **Back to local** after a failover: `sudo bash /opt/codeway/postgres.sh use-local` stops the backend, copies Neon's data over the local
+  database, checks the counts and switches back.
+- Neon's settings are saved in `/opt/codeway/neon.env.saved`; dumps, restores and counts use Neon's direct host (not `-pooler`), because the
+  pooler leaks `pg_restore`'s session settings to other clients.
+- Commands: `sudo bash /opt/codeway/postgres.sh status | backup | nightly | sync-neon | use-neon | use-local | restore <file>`
+  (`setup` and `migrate` are for the first install). Change the time with `BACKUP_SCHEDULE='*-*-* 02:30:00 Asia/Kolkata'` and rerun `setup`.
+- Backups live only on this server and in Neon: there is no Object Storage copy unless you add one (`backup.env` with `BACKUP_PAR_URL`).
 
 ## AI usage limits
 
