@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** The two AI cost limits: 5 hints per learner per hour, and one AI generation per lesson for everyone. */
+/** The two AI cost limits: 10 hints per learner per hour, and one AI generation per lesson for everyone. */
 class AiUsageLimitsTest {
     // ---------------------------------------------------------------- hints
     private static final Instant NOW = Instant.parse("2026-11-13T12:00:00Z");
@@ -56,22 +56,23 @@ class AiUsageLimitsTest {
         AiClient ai = mock(AiClient.class);
         when(ai.isConfigured()).thenReturn(true);
         when(ai.hintModel()).thenReturn("m");
+        when(ai.model()).thenReturn("m");        // hints are written by the main model: reading the learner's code is the whole job
         when(ai.chat(anyString(), anyString(), anyString(), anyBoolean())).thenReturn("A short AI hint");
         return new Fixture(service(events, ai, attempts, challenges), attempts, events, ai);
     }
 
-    @Test void theSixthHintInAnHourIsRefusedBeforeAnyAiCall() {
-        var f = fixture(5);
+    @Test void theEleventhHintInAnHourIsRefusedBeforeAnyAiCall() {
+        var f = fixture(10);
         var e = assertThrows(ResponseStatusException.class, () -> f.service().hint(7L, 1L, Map.of(), ""));
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, e.getStatusCode());
-        assertTrue(e.getReason().contains("5 hints for this hour"), e.getReason());
+        assertTrue(e.getReason().contains("10 hints for this hour"), e.getReason());
         verify(f.ai(), never()).chat(anyString(), anyString(), anyString(), anyBoolean());   // no AI cost
         verify(f.attempts(), never()).save(any());                                            // no hint level used up
         verify(f.events(), never()).save(any());
     }
 
-    @Test void theFifthHintIsAllowedAndReportsTheAllowance() {
-        var f = fixture(4);
+    @Test void theTenthHintIsAllowedAndReportsTheAllowance() {
+        var f = fixture(9);
         var hint = f.service().hint(7L, 1L, Map.of(), "");
         assertEquals("A short AI hint", hint.get("text"));
         assertNotNull(hint.get("quota"));

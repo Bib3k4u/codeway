@@ -24,7 +24,7 @@ public class AttemptService {
     private final AiClient ai;
     private final ConceptCatalog catalog;
     /** Hints per learner per rolling hour. */
-    @Value("${codeway.hints.per-hour:5}") private int hintsPerHour = 5;
+    @Value("${codeway.hints.per-hour:10}") private int hintsPerHour = 10;
 
     public AttemptService(AttemptRepo attempts, ChallengeRepo challenges, EventRepo events, ChallengeService challengeService,
                           MasteryService mastery, CodeRunner runner, AiClient ai, ConceptCatalog catalog) {
@@ -454,7 +454,19 @@ public class AttemptService {
         a.hintsUsed = level;
         a.lastActiveAt = Instant.now();
         attempts.save(a);
-        Map<String, Object> out = hintView(ch, level, files, lastFailures);
+        // The hint is about the code as it is right now: run the checks on it (not counted as a run), so it is not based on stale results
+        Map<String, String> mine = files == null ? Map.of() : withLockedMain(ch, files);
+        RunResult fresh = null;
+        if (level < 4 && !mine.isEmpty()) {
+            try {
+                fresh = ChallengeService.withAllTests(ch, runner.run(ch.language, mine, Json.files(ch.testsJson), CodeRunner.Mode.TESTS));
+                if (RunResult.BUSY.equals(fresh.stderr())) fresh = null;
+                else if (!fresh.compiled()) fresh = ChallengeService.hideTestDiagnostics(ch, fresh);
+            } catch (Exception e) { System.err.println("[hint] could not run the checks: " + e.getMessage()); }
+        }
+        List<String> earlier = new ArrayList<>();
+        for (Object h : Json.list(a.hintsJson)) if (h instanceof Map<?, ?> m && m.get("text") != null) earlier.add(String.valueOf(m.get("text")));
+        Map<String, Object> out = hintView(ch, level, mine, lastFailures, fresh, earlier);
         logEvent(a.id, "hint", "{\"level\":" + level + "}");
         List<Object> shown = Json.list(a.hintsJson);
         shown.add(out);
@@ -484,7 +496,7 @@ public class AttemptService {
         return quotaFrom(events.hintTimesSince(userId, now.minus(Duration.ofHours(1))), hintsPerHour, now);
     }
 
-    private Map<String, Object> hintView(Challenge ch, int level, Map<String, String> files, String lastFailures) {
+    private Map<String, Object> hintView(Challenge ch, int level, Map<String, String> files, String lastFailures, RunResult fresh, List<String> earlier) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("level", level);
         out.put("maxLevel", 4);
@@ -497,36 +509,24 @@ public class AttemptService {
         }
         String[] kinds = {"nudge", "concept", "code"};
         out.put("kind", kinds[level - 1]);
-        out.put("text", hintText(ch, level, files, lastFailures));
+        out.put("text", hintText(ch, level, files, lastFailures, fresh, earlier));
         out.put("cost", level == 1 ? "Small mastery cost" : level == 2 ? "Medium mastery cost" : "Large mastery cost");
         return out;
     }
 
-    private String hintText(Challenge ch, int level, Map<String, String> files, String failures) {
+    private String hintText(Challenge ch, int level, Map<String, String> files, String failures, RunResult fresh, List<String> earlier) {
         List<String> stored = Json.strings(ch.hintsJson);
         if (ai.isConfigured()) {
             try {
-                String levelRule = switch (level) {
-                    case 1 -> "Give a NUDGE: one short guiding question that redirects the learner's thinking. Do not reveal the answer or write code.";
-                    case 2 -> "Give a CONCEPTUAL hint: explain the design idea (the OOP concept or SOLID principle) that unlocks the problem in 2-4 sentences. No code.";
-                    default -> "Give PARTIAL CODE: a small " + ConceptCatalog.label(ch.language) + " snippet (max 8 lines) for the single most blocking step. Do not provide the whole solution.";
-                };
-                StringBuilder sb = new StringBuilder("Challenge:\n").append(ch.descriptionMd).append("\n\nLearner's current files:\n");
-                if (files != null) files.forEach((k, v) -> sb.append("--- ").append(k).append("\n").append(v, 0, Math.min(v.length(), 2500)).append("\n"));
-                if (failures != null && !failures.isBlank()) sb.append("\nLatest failing tests:\n").append(failures, 0, Math.min(failures.length(), 1200));
-                return ai.chat(ai.hintModel(),
-                        "You are a patient " + ConceptCatalog.label(ch.language) + " tutor giving one hint at a time. Markdown allowed, with ```" + ch.language + " code fences. Be brief and encouraging. " + levelRule,
-                        sb.toString(), false).trim();
+                // reading code and finding the mistake is the whole job here, so the main model is used rather than the cheaper hint model
+                String text = ai.chat(ai.model(), HintCoach.system(Lang.of(ch.language), level),
+                        HintCoach.user(ch, files, fresh, failures, earlier), false).trim();
+                if (!text.isBlank()) return text;
             } catch (Exception e) {
-                System.err.println("[hint] AI failed, using stored hint: " + e.getMessage());
+                System.err.println("[hint] AI failed, using a plain hint: " + e.getMessage());
             }
         }
-        if (level - 1 < stored.size()) return stored.get(level - 1);
-        return switch (level) {
-            case 1 -> "Re-read the requirements. Which one does your code not satisfy yet, and what would the object need to do differently?";
-            case 2 -> "Think about which class should own this behaviour, and what the OOP concept in this lesson says about where logic belongs.";
-            default -> "Try writing the smallest piece that makes a single failing test pass, then repeat.";
-        };
+        return HintCoach.fallback(level, fresh, stored);
     }
 
     // ---- telemetry ----

@@ -68,7 +68,7 @@ Neon is kept as a copy that is refreshed every night and used automatically if t
 
 ## AI usage limits
 
-- **Hints:** 5 per learner per rolling hour (`HINTS_PER_HOUR`), counted in the database so restarts don't reset it. The sixth
+- **Hints:** 10 per learner per rolling hour (`HINTS_PER_HOUR`), counted in the database so restarts don't reset it. The eleventh
   is refused before any AI call, with the minutes until the next one opens. The browser can't log hint events itself.
 - **Lessons:** written by the AI at most once per concept and language, then served to everyone from the database. Other
   languages are translated from an existing lesson. Concurrent first views share one generation; a failed generation isn't
