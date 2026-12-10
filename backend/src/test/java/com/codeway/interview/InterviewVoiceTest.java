@@ -21,7 +21,7 @@ class InterviewVoiceTest {
         assumeTrue(!System.getProperty("os.name").toLowerCase().contains("win"));
         // A stand-in for Piper: reads the text, writes 1000 bytes of "sound" to stdout and records what it was asked to say
         fakePiper = dir.resolve("piper");
-        Files.writeString(fakePiper, "#!/bin/sh\ncat > \"" + dir.resolve("said.txt") + "\"\nhead -c 1000 /dev/zero\n");
+        Files.writeString(fakePiper, "#!/bin/sh\necho \"$@\" > \"" + dir.resolve("args.txt") + "\"\ncat > \"" + dir.resolve("said.txt") + "\"\nhead -c 1000 /dev/zero\n");
         Files.setPosixFilePermissions(fakePiper, PosixFilePermissions.fromString("rwxr-xr-x"));
         model = dir.resolve("voice.onnx");
         Files.writeString(model, "x");
@@ -29,7 +29,7 @@ class InterviewVoiceTest {
     }
 
     private InterviewVoice voice(String bin, String file, int perInterview) {
-        return new InterviewVoice(bin, file, "", 60, perInterview, 2, 10);
+        return new InterviewVoice(bin, file, "", 60, perInterview, 2, 10, 1.15, 0.5);
     }
 
     @Test void notSetUpAnswersNotImplemented() {
@@ -49,8 +49,13 @@ class InterviewVoiceTest {
         assertThat(java.nio.ByteBuffer.wrap(audio.bytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(24)).isEqualTo(16000);   // sample rate from the .json
         assertThat(Files.readString(dir.resolve("said.txt")).trim()).isEqualTo("Hello, walk me through your plan.");              // markdown marks removed
         try (var files = Files.list(dir)) {                                                                                           // nothing but the test's own files was written
-            assertThat(files.map(p -> p.getFileName().toString()).toList()).containsExactlyInAnyOrder("piper", "voice.onnx", "voice.onnx.json", "said.txt");
+            assertThat(files.map(p -> p.getFileName().toString()).toList()).containsExactlyInAnyOrder("piper", "voice.onnx", "voice.onnx.json", "said.txt", "args.txt");
         }
+    }
+
+    @Test void sam_talksSlowerAndPausesAfterEachSentence() throws Exception {
+        voice(fakePiper.toString(), model.toString(), 1000).speak(1L, "One. Two.");
+        assertThat(Files.readString(dir.resolve("args.txt"))).contains("--output-raw").contains("--length-scale 1.15").contains("--sentence-silence 0.50");
     }
 
     @Test void longLinesAreCutAtASentenceAndCodeBlocksAreSkipped() {
@@ -80,7 +85,7 @@ class InterviewVoiceTest {
     @Test void realPiperMakesAnMp3() {
         String bin = System.getenv("PIPER_TEST_BIN"), mdl = System.getenv("PIPER_TEST_MODEL"), lame = System.getenv("PIPER_TEST_LAME");
         assumeTrue(bin != null && mdl != null && lame != null && new File(bin).canExecute());
-        var v = new InterviewVoice(bin, mdl, lame, 700, 20000, 2, 25);
+        var v = new InterviewVoice(bin, mdl, lame, 700, 20000, 2, 25, 1.15, 0.5);
         var audio = v.speak(1L, "Hi, I am Sam. Walk me through your plan before you start coding.");
         assertThat(audio.contentType()).isEqualTo("audio/mpeg");
         assertThat(audio.bytes().length).isBetween(5_000, 40_000);

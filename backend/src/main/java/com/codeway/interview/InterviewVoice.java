@@ -32,6 +32,8 @@ public class InterviewVoice {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final String bin, model, encoder;
     private final int maxChars, perInterviewChars, timeoutSec;
+    /** How slowly Sam talks (1 is Piper's normal pace, higher is slower) and the quiet after each sentence, in seconds. */
+    private final double lengthScale, sentenceSilence;
     private final Semaphore slots;
     private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
     /** Characters spoken so far per interview; only the most recent interviews are remembered. */
@@ -43,8 +45,11 @@ public class InterviewVoice {
     public InterviewVoice(@Value("${codeway.interview.voice.bin:}") String bin, @Value("${codeway.interview.voice.model:}") String model,
                           @Value("${codeway.interview.voice.encoder:}") String encoder, @Value("${codeway.interview.voice.max-chars:700}") int maxChars,
                           @Value("${codeway.interview.voice.per-interview-chars:20000}") int perInterviewChars,
-                          @Value("${codeway.interview.voice.concurrency:2}") int concurrency, @Value("${codeway.interview.voice.timeout-seconds:25}") int timeoutSec) {
+                          @Value("${codeway.interview.voice.concurrency:2}") int concurrency, @Value("${codeway.interview.voice.timeout-seconds:25}") int timeoutSec,
+                          @Value("${codeway.interview.voice.length-scale:1.15}") double lengthScale,
+                          @Value("${codeway.interview.voice.sentence-silence:0.5}") double sentenceSilence) {
         this.bin = bin.trim(); this.model = model.trim(); this.encoder = encoder.trim();
+        this.lengthScale = Math.min(2.0, Math.max(0.7, lengthScale)); this.sentenceSilence = Math.min(2.0, Math.max(0.0, sentenceSilence));
         this.maxChars = maxChars; this.perInterviewChars = perInterviewChars; this.timeoutSec = timeoutSec;
         this.slots = new Semaphore(Math.max(1, concurrency));
     }
@@ -87,7 +92,9 @@ public class InterviewVoice {
         int rate = sampleRate();
         List<Process> procs = null;
         try {
-            ProcessBuilder piper = new ProcessBuilder(bin, "--model", model, "--output-raw").redirectError(ProcessBuilder.Redirect.DISCARD);
+            ProcessBuilder piper = new ProcessBuilder(bin, "--model", model, "--output-raw",
+                    "--length-scale", String.format(java.util.Locale.ROOT, "%.2f", lengthScale), "--sentence-silence", String.format(java.util.Locale.ROOT, "%.2f", sentenceSilence))
+                    .redirectError(ProcessBuilder.Redirect.DISCARD);
             boolean mp3 = !encoder.isEmpty() && new File(encoder).canExecute();
             List<ProcessBuilder> chain = mp3
                     ? List.of(piper, new ProcessBuilder(encoder, "-r", "-s", String.valueOf(rate / 1000.0), "--bitwidth", "16", "--signed", "--little-endian", "-m", "m", "-b", "32", "--quiet", "-", "-")
