@@ -68,7 +68,7 @@ export default function AppShell({ children, fluid = false, left, crumb, icon: I
               <Link href="/dashboard" aria-label="Dashboard"><Logo height={26} /></Link>
               {left}
             </div>
-            <div className="flex items-center gap-2"><StatusChips compact /><ThemeToggle compact /></div>
+            <div className="flex shrink-0 items-center gap-2">{actions}<StatusChips compact /><ThemeToggle compact /></div>
           </div>
         </header>
         <main className="min-h-0 flex-1">{children}</main>

@@ -15,7 +15,7 @@ import java.util.Map;
  * AI bill. Every model request counts, including generation retries. Over a cap the call is refused and callers
  * fall back (stored hints, the challenge bank, built-in lessons). Counters are in memory, so a restart resets them.
  */
-@Component
+@Component @org.springframework.context.annotation.Primary
 public class AiQuota {
     private final int perUser;
     private final int global;

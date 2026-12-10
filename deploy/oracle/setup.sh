@@ -61,6 +61,8 @@ echo "==> Hardening: size-limited run folders, capped logs, cleanup, security up
 bash "$KIT/harden.sh"
 echo "==> gVisor sandbox runtime"
 [ -x /opt/gvisor/runsc ] || bash "$KIT/gvisor.sh"
+echo "==> Piper: the interviewer's voice (optional: a failure here only means learners hear their browser's voice)"
+bash "$KIT/piper.sh" || echo "   Piper was not installed; re-run: sudo bash $KIT/piper.sh"
 systemctl enable codeway codeway-caddy-host.service codeway-update.timer >/dev/null 2>&1
 systemctl start codeway-update.timer
 bash /opt/caddy/caddy-host.sh

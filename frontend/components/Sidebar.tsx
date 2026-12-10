@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import FloatingTip, { type Tip } from "./FloatingTip";
-import { BookOpen, Check, ChevronRight, Route, UserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { BookOpen, Check, ChevronRight, Route, Target, UserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { ConceptRow, Track } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useConcepts } from "@/lib/concepts";
@@ -99,6 +99,9 @@ export default function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed
       <div ref={scroller} onScroll={(e) => { savedScroll = e.currentTarget.scrollTop; }} className={`min-h-0 flex-1 overflow-y-auto pb-2 ${collapsed ? "px-0" : "px-2"}`}>
         <Link href="/dashboard" onClick={onNavigate} className="navitem" aria-current={pathname === "/dashboard" ? "page" : undefined} aria-label="Learning Path" {...tip("Learning Path")}>
           <Route size={17} className="navicon" />{!collapsed && "Learning Path"}
+        </Link>
+        <Link href="/interview" onClick={onNavigate} className={`navitem ${collapsed ? "mt-1" : ""}`} aria-current={pathname.startsWith("/interview") ? "page" : undefined} aria-label="Mock interview" {...tip("Mock interview")}>
+          <Target size={17} className="navicon" />{!collapsed && "Mock interview"}
         </Link>
         <Link href="/profile" onClick={onNavigate} className={`navitem ${collapsed ? "mt-1" : ""}`} aria-current={pathname === "/profile" ? "page" : undefined} aria-label="Profile" {...tip("Profile")}>
           <UserRound size={17} className="navicon" />{!collapsed && "Profile"}

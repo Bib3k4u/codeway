@@ -39,11 +39,26 @@ public class AiClient {
     public String model() { return model; }
     public String hintModel() { return hintModel.isBlank() ? model : hintModel; }
 
+    /** One turn of a conversation. role is "user" or "assistant". */
+    public record Msg(String role, String content) {}
+
     public String chat(String modelName, String system, String user, boolean json) {
+        return send(quota, modelName, system, List.of(new Msg("user", user)), json);
+    }
+
+    /**
+     * A multi-turn chat (the interviewer sees the whole conversation) counted against {@code pool}: the mock-interview
+     * allowance, kept apart from the shared per-day caps that hints, lessons and exercises use.
+     */
+    public String converse(AiQuota pool, String modelName, String system, List<Msg> history, boolean json) {
+        return send(pool, modelName, system, history, json);
+    }
+
+    private String send(AiQuota pool, String modelName, String system, List<Msg> history, boolean json) {
         if (!isConfigured()) throw new IllegalStateException("AI is not configured");
         Long userId = com.codeway.auth.CurrentUser.get();
-        if (!quota.tryAcquire(userId)) {
-            System.err.println("[ai] daily limit reached " + quota.snapshot(userId) + ", using fallback");
+        if (!pool.tryAcquire(userId)) {
+            System.err.println("[ai] daily limit reached " + pool.snapshot(userId) + ", using fallback");
             throw new QuotaExceeded("Daily AI limit reached");
         }
         try {
@@ -54,7 +69,10 @@ public class AiClient {
                     : base + "/chat/completions";
             Map<String, Object> body = new LinkedHashMap<>();
             if (!azure) body.put("model", modelName);
-            body.put("messages", List.of(Map.of("role", "system", "content", system), Map.of("role", "user", "content", user)));
+            List<Map<String, String>> messages = new ArrayList<>();
+            messages.add(Map.of("role", "system", "content", system));
+            for (Msg m : history) messages.add(Map.of("role", m.role(), "content", m.content()));
+            body.put("messages", messages);
             if (json) body.put("response_format", Map.of("type", "json_object"));
 
             HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(120))
