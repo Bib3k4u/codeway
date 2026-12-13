@@ -9,6 +9,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * The cup only ever gets close to full: how long a challenge takes is not known, so the level is a feel for the wait, not a promise.
  */
 
+/** What the loader says: a title, lines by how long the wait has been, tips (the first one is the "click the scene" hint), and the text for screen readers. */
+export interface LoaderCopy { titles: string[]; phases: { until: number; lines: string[] }[]; tips: string[]; label: string }
+
 const TITLES = [
   "Grab a coffee while we brew your challenge",
   "Good code starts with good coffee",
@@ -38,6 +41,41 @@ const TIPS = [
   "Tip: three clean passes in a row masters a concept.",
   "Tip: use Custom input in the console to try your own values.",
 ];
+
+/** The words for the Learning path: a challenge being written. */
+export const PRACTICE_COPY: LoaderCopy = { titles: TITLES, phases: PHASES, tips: TIPS, label: "Preparing your challenge. This can take up to a minute." };
+
+/** The words for a mock interview: the first problem being written and checked before the clock starts. */
+export const INTERVIEW_COPY: LoaderCopy = {
+  label: "Preparing your interview. This can take up to a minute. The clock starts when your first problem is ready.",
+  titles: [
+    "Sam is picking your first problem",
+    "Setting up your interview room",
+    "Your interviewer is warming up",
+    "Writing a fresh problem just for you",
+    "One original problem, coming right up",
+    "Sam is getting the coffee on before you start",
+    "Almost time to meet your interviewer",
+    "Brewing a problem worth your time",
+  ],
+  phases: [
+    { until: 8, lines: ["Sam is looking at your topic…", "Checking what you have practised before…", "Choosing a kind of problem you have not seen…", "Setting up the interview room…"] },
+    { until: 22, lines: ["Writing an original problem, not one from a list…", "Picking a fresh story and a twist…", "Drafting the examples and the constraints…", "Preparing the starter code…"] },
+    { until: 50, lines: ["Writing tests, edge cases included…", "Running a reference solution against them…", "Checking the starter code really fails…", "Making sure the problem is fair and solvable…", "Writing a slow-solution trap so only an efficient answer passes…"] },
+    { until: 90, lines: ["A good interview problem takes time. Almost there…", "Double-checking the hidden tests…", "Sam is rehearsing the opening question…", "Still brewing. A fair problem is worth the wait."] },
+    { until: Infinity, lines: ["This one is taking longer than usual. Hang tight…", "Still checking the problem, almost ready…", "Thanks for waiting. Your clock has not started."] },
+  ],
+  tips: [
+    "Psst. Click the kettle, the cup or the beans.",
+    "Your clock starts only when the first problem is ready.",
+    "Tip: explain your approach to Sam before you write code.",
+    "Tip: think out loud. Sam answers questions about the problem, not the solution.",
+    "Tip: Run checks the public tests; Submit checks every test, hidden ones included.",
+    "Tip: you can switch between problems from the top bar at any time.",
+    "Tip: a hint lowers your score a little, but being stuck for ten minutes costs more.",
+    "Did you know? Every problem is checked against a reference solution before you see it.",
+  ],
+};
 
 const SAY = {
   beans: ["Extra beans, coming right up!", "More beans, fewer bugs.", "Whoa, easy on the beans!"],
@@ -92,7 +130,8 @@ function Fading({ text }: { text: string }) {
   );
 }
 
-export default function CoffeeLoader() {
+export default function CoffeeLoader({ copy = PRACTICE_COPY }: { copy?: LoaderCopy }) {
+  const { titles: TITLES, phases: PHASES, tips: TIPS } = copy;
   const [ms, setMs] = useState(0);
   const [title, setTitle] = useState(TITLES[0]);
   const [line, setLine] = useState(PHASES[0].lines[0]);
@@ -119,7 +158,7 @@ export default function CoffeeLoader() {
   useEffect(() => {
     const id = setTimeout(() => { setTitle(pick(TITLES)); setLine(pick(PHASES[0].lines)); }, 0);
     return () => clearTimeout(id);
-  }, []);
+  }, [TITLES, PHASES]);
 
   // the line under the title: from this stage of the wait, a different one every few seconds
   const phase = Math.max(0, PHASES.findIndex((p) => secs < p.until));
@@ -127,11 +166,11 @@ export default function CoffeeLoader() {
   useEffect(() => {
     const id = setInterval(() => setLine((cur) => pick(PHASES[phase].lines, cur)), 4200);
     return () => clearInterval(id);
-  }, [phase]);
+  }, [phase, PHASES]);
   useEffect(() => {
     const id = setInterval(() => setTip((cur) => pick(TIPS.slice(1), cur)), 7500);
     return () => clearInterval(id);
-  }, []);
+  }, [TIPS]);
 
   const say = (xs: string[]) => { setSaid((cur) => pick(xs, cur ?? undefined)); later(() => setSaid(null), 3200); };
   const onBeans = () => {
@@ -159,7 +198,7 @@ export default function CoffeeLoader() {
 
   return (
     <div className="cl-root mx-auto mt-8 max-w-md px-4 text-center sm:mt-12" aria-busy="true">
-      <span className="sr-only" role="status">Preparing your challenge. This can take up to a minute.</span>
+      <span className="sr-only" role="status">{copy.label}</span>
 
       <div className={`cl-stage ${fast ? "is-fast" : ""}`}>
         <svg className="cl-svg" viewBox="0 0 360 320" role="group" aria-label="A kettle pouring coffee into a cup">

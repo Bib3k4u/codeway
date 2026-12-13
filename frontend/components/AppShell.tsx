@@ -24,7 +24,7 @@ export function StatusChips({ compact = false }: { compact?: boolean }) {
       </span>
       {!compact && (
         <>
-          <span className="chip !h-7 !px-2.5 max-md:hidden" title="Correct submissions today"><CalendarCheck size={14} /><span className="tabular-nums">{stats.activeToday}</span><span className="font-normal">solved today</span></span>
+          <span className="chip !h-7 !px-2.5 max-md:hidden" title="Problems solved today (practice and mock interviews)"><CalendarCheck size={14} /><span className="tabular-nums">{stats.activeToday}</span><span className="font-normal">solved today</span></span>
           <span className="chip !h-7 !px-2.5 max-sm:hidden" title="Concepts mastered"><Trophy size={14} /><span className="tabular-nums">{stats.mastered}/{stats.conceptCount}</span><span className="font-normal">mastered</span></span>
         </>
       )}

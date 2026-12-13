@@ -73,6 +73,10 @@ Neon is kept as a copy that is refreshed every night and used automatically if t
   own AI allowance (`INTERVIEW_AI_USER_LIMIT` 80 per learner, `INTERVIEW_AI_GLOBAL_LIMIT` 600 for the app, per UTC day), so they never use up the shared
   40/300 calls that hints and exercises draw on. Problems are written once, checked against a reference solution, and shared by everyone; with
   `INTERVIEW_WARM=true` the server keeps two ready per topic and difficulty (one is started every two minutes while the allowance has room).
+- **Problem variety:** each topic has a list of kinds of problem (`ProblemAngles`: for Arrays & Hashing, strings, grids, logs, a small stateful class, parsing, range updates
+  and more). A new problem is built around the kind the bank and that learner have seen least, with a random story setting, and remembers its kind; a stored
+  problem of a kind the learner has not met is served first. Raising `CONTENT_VERSION` retires the older, all-alike problems (the warmer and on-demand writing refill).
+- **Streak and calendar:** a problem solved in a mock interview counts like a correct practice submission: it fills the same calendar day and keeps the same streak.
 - **Sam's voice:** `sudo bash piper.sh` (once, from the folder `deploy.sh` uploads; `setup.sh` runs it too) installs Piper with a male English voice and
   `lame`, and sets `INTERVIEW_VOICE_*` in `codeway.env`. Each spoken line is made in memory and returned as a ~4 KB/s MP3: nothing is stored. At most
   `INTERVIEW_VOICE_CONCURRENCY` (2) lines are made at once, a line is cut at 700 characters, and one interview may ask for 20,000 characters in total.

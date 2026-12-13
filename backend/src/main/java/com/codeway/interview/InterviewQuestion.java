@@ -28,6 +28,7 @@ public class InterviewQuestion {
     public int testsPassed;              // best hidden-test result so far
     public int testsTotal;
     public boolean solved;               // some submit passed every hidden test
+    public Instant solvedAt;             // when it was first solved: counts toward the learner's streak and calendar (null before this was recorded)
     public Integer solvedAtSecond;       // seconds into the question when it was first solved
     @Column(columnDefinition = "text") public String scoreJson;        // rubric result, written when the interview ends
 

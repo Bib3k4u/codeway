@@ -27,5 +27,6 @@ public class InterviewProblem {
     public int hiddenCount;
     public boolean validated;
     public Integer contentVersion;
+    public String angle;                 // the kind of problem within the topic (ProblemAngles key); null for problems made before angles existed
     public Instant createdAt = Instant.now();
 }

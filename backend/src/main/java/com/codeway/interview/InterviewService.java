@@ -407,7 +407,7 @@ public class InterviewService {
             q.lastSubmitJson = Json.write(Map.of("compiled", r.compiled(), "passed", r.passed(), "total", r.total(), "timedOut", r.timedOut(),
                     "failed", r.tests().stream().filter(t -> !t.passed()).map(RunResult.TestResult::name).toList()));
             if (r.compiled() && (r.passed() > q.testsPassed || q.testsTotal == 0)) { q.testsPassed = r.passed(); q.testsTotal = r.total(); }
-            if (all && !q.solved) { q.solved = true; q.solvedAtSecond = q.spent(now()); }
+            if (all && !q.solved) { q.solved = true; q.solvedAtSecond = q.spent(now()); q.solvedAt = now(); }
             questions.save(q);
             snapshot(q, "submit", code, "Submit: " + view.get("summary"));
             s = sessions.findById(id).orElseThrow();

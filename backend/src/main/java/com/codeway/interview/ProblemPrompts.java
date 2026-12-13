@@ -18,11 +18,16 @@ final class ProblemPrompts {
         };
     }
 
-    static String user(Topic topic, int difficulty, String avoid, String structure) {
+    static String user(Topic topic, int difficulty, String avoid, String structure, ProblemAngles.Angle angle, String setting) {
         return """
                 Write ONE original coding-interview problem in Java for the topic "%s" (%s).
 
                 Difficulty: %s
+
+                Kind of problem (required): %s
+                Build the problem around exactly this kind of task, and use the input and output types it names; do NOT fall back to a plain int[] and a
+                HashMap unless the kind says so. The learner has practised this topic many times, so it must feel clearly different from the usual
+                "array of integers plus a frequency map" problem. For the story use this setting: %s (it is only wording; the task itself is what matters).
 
                 Originality: invent a fresh scenario and wording. Do NOT copy or lightly rename a well-known LeetCode / textbook problem; the underlying
                 technique may be standard, but the story, inputs and exact task must be your own, with a twist the classic form lacks
@@ -40,8 +45,8 @@ final class ProblemPrompts {
                   and every Check.eq / Check.isTrue / Check.throwsEx call goes INSIDE such a lambda. Check offers ONLY:
                   Check.eq(Object expected, Object actual), Check.eq(double expected, double actual, double eps), Check.isTrue(boolean cond, String message),
                   Check.throwsEx(SomeException.class, () -> { ... }). Do NOT define Check. Each Check.run creates its own `new Solution()` and inputs, so a test
-                  that mutates its input cannot affect another. Compare arrays with java.util.Arrays.equals / Arrays.toString-based Check.eq(String, String),
-                  lists with Check.eq on List objects.
+                  that mutates its input cannot affect another. Check.eq compares arrays by their contents (int[], String[], and 2-D arrays too), and lists, sets and maps by value, so
+                  pass the expected and actual objects to it directly.
                 - sampleTests: exactly the 2 or 3 examples shown in the problem, named "Example 1", "Example 2"...
                 - hiddenTests: those same examples (same names) plus at least 8 more tests named in plain words that say what is checked
                   ("empty input", "all equal values", "answer at the last position", "random small inputs agree with brute force"...).
@@ -58,6 +63,8 @@ final class ProblemPrompts {
                   a brute force that is O(n^2) fails. The reference must pass every test in well under a second.
                   A candidate will often write a recursive solution, so no input may force recursion deeper than 1,000 levels: for a grid or graph the large input is at most
                   about 250 x 250 or a bushy graph, never one long path or chain.
+                - Counts and sums over the 100,000-element input can pass 2^31 (there are about 5 billion subarrays): make such results `long` in the signature and in
+                  the tests, or design the large input so the answer stays small. Whatever the large test expects must be computed by construction, never guessed.
                 - For problems with several valid answers, tests check a property (valid and optimal), never one specific answer. Prefer problems with a
                   single well-defined answer.
                 - First, in the JSON key "workings", trace every example by hand step by step and state its answer. Only then write the tests: the examples'
@@ -86,7 +93,8 @@ final class ProblemPrompts {
                   "notes": {"approach": "...", "bruteForce": "...", "optimalTime": "O(n)", "optimalSpace": "O(1)",
                             "pitfalls": ["..."], "followUps": ["..."], "hints": ["...", "...", "..."]}
                 }
-                """.formatted(topic.label, topic.covers, difficultyRules(difficulty), avoid.isBlank() ? "none yet" : avoid, structure);
+                """.formatted(topic.label, topic.covers, difficultyRules(difficulty), angle == null ? "any typical task of the topic" : angle.brief(),
+                        setting, avoid.isBlank() ? "none yet" : avoid, structure);
     }
 
     /** Extra rule for topics whose inputs are linked lists or trees: the node class ships with the starter, so tests and candidate agree on it. */

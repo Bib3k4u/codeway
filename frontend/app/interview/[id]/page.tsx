@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Lightbulb, Loader2, Maximize2, Mic, MicOff, Minimize2, Play, Send, Square, Target, Terminal, Volume2, VolumeX, XCircle } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import CodeEditor from "@/components/CodeEditor";
+import CoffeeLoader, { INTERVIEW_COPY } from "@/components/CoffeeLoader";
 import Confetti from "@/components/Confetti";
 import Markdown from "@/components/Markdown";
 import Splitter from "@/components/Splitter";
@@ -12,6 +13,7 @@ import { ApiError, type Files } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { clock, ivApi, starterCall, useCountdown, useSpeaker, useSpeechToText, type IvCustomResult, type IvMessage, type IvResult, type IvSession, type ReportQuestion, type Score } from "@/lib/interview";
 import { usePref } from "@/lib/prefs";
+import { useStats } from "@/lib/stats";
 
 const DIFFICULTY = ["", "Easy", "Medium", "Hard"];
 const MAX_HINTS = 3;
@@ -62,12 +64,10 @@ function Centered({ children }: { children: React.ReactNode }) {
 
 function Preparing() {
   return (
-    <Centered>
-      <Link href="/interview" className="btn btn-ghost btn-sm mb-6"><ArrowLeft size={14} />Back to mock interviews</Link>
-      <Loader2 className="mx-auto mb-3 animate-spin text-accent" size={26} />
-      <div className="text-[16px] font-medium">Preparing your first problem…</div>
-      <p className="mt-1 max-w-sm text-[13.5px] text-label3">A fresh problem is written and checked against a reference solution before you see it. This can take up to a minute. The clock starts when it is ready.</p>
-    </Centered>
+    <div className="h-full overflow-y-auto">
+      <div className="px-4 pt-4"><Link href="/interview" className="btn btn-ghost btn-sm"><ArrowLeft size={14} />Back to mock interviews</Link></div>
+      <CoffeeLoader copy={INTERVIEW_COPY} />
+    </div>
   );
 }
 
@@ -89,6 +89,7 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
   const [customOut, setCustomOut] = useState<IvCustomResult | null>(null);
   const [party, setParty] = useState<"on" | "off" | null>(null);
   const [muted, setMuted] = usePref("ivMute", "0");
+  const { refresh: refreshStats } = useStats();
 
   // layout: pane sizes persist between visits; each drag is clamped so no pane can swallow the others
   const wsRef = useRef<HTMLDivElement>(null);
@@ -168,7 +169,8 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
   const submit = () => guard("submit", async () => {
     const r = await ivApi.submit(s.id, files);
     setResult(r); setPanel("result"); setPanelOpen(true);
-    if (r.allPassed && !cur.solved) setParty("on"); saved.current = JSON.stringify(files); await sync(); });
+    if (r.allPassed && !cur.solved) { setParty("on"); refreshStats(); }    // a solved problem counts toward the streak and the calendar
+    saved.current = JSON.stringify(files); await sync(); });
   const tryCustom = () => guard("run", async () => { setCustomOut(await ivApi.custom(s.id, files, custom)); });
   const say = (said: string, spokenIt: boolean) => {
     const t = said.trim();
@@ -230,7 +232,7 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
   );
 
   return (
-    <AppShell fluid left={bar} actions={actions}>
+    <AppShell fluid left={bar} actions={actions} quiet={party !== null}>
       <div className="flex h-full min-h-0 flex-col">
         <div className="flex shrink-0 gap-1 border-b border-sep p-1.5 lg:hidden" role="tablist">
           {(["problem", "code", "chat"] as const).map((t) => (

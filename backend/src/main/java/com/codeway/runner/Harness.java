@@ -21,8 +21,19 @@ final class Harness {
                     }
                 }
                 public static void eq(Object expected, Object actual) {
-                    if (expected == null ? actual != null : !expected.equals(actual))
-                        throw new AssertionError("expected <" + expected + "> but got <" + actual + ">");
+                    if (!same(expected, actual))
+                        throw new AssertionError("expected <" + show(expected) + "> but got <" + show(actual) + ">");
+                }
+                // arrays (including int[][] and String[]) are compared by their contents, not by identity
+                private static boolean same(Object a, Object b) {
+                    if (a == null || b == null) return a == b;
+                    if (a.getClass().isArray() && b.getClass().isArray()) return java.util.Objects.deepEquals(a, b);
+                    return a.equals(b);
+                }
+                private static String show(Object o) {
+                    if (o == null || !o.getClass().isArray()) return String.valueOf(o);
+                    String s = java.util.Arrays.deepToString(new Object[]{o});
+                    return s.substring(1, s.length() - 1);
                 }
                 public static void eq(double expected, double actual, double eps) {
                     if (Math.abs(expected - actual) > eps)

@@ -126,4 +126,28 @@ class InterviewProblemServiceTest {
         assertNotSame(new AiQuota(1, 1), new InterviewQuota(1, 1));
         assertInstanceOf(AiQuota.class, new InterviewQuota(1, 1));
     }
+
+    @Test void checkEqComparesArraysByTheirContents() {
+        InterviewProblem p = problem();
+        String starter = "public class Solution { public int[] doubled(int[] a) { return new int[0]; } public int[][] grid(int n) { return new int[0][]; } }";
+        String reference = "public class Solution { public int[] doubled(int[] a) { int[] r = new int[a.length]; for (int i = 0; i < a.length; i++) r[i] = a[i] * 2; return r; }"
+                + " public int[][] grid(int n) { int[][] g = new int[n][n]; for (int i = 0; i < n; i++) g[i][i] = 1; return g; } }";
+        StringBuilder t = new StringBuilder("public class TestMain { public static void main(String[] args) {\n");
+        t.append("Check.run(\"Example 1\", () -> Check.eq(new int[]{2, 4}, new Solution().doubled(new int[]{1, 2})));\n");
+        t.append("Check.run(\"Example 2\", () -> Check.eq(new int[][]{{1, 0}, {0, 1}}, new Solution().grid(2)));\n");
+        String samples = t + "}}";
+        t.append("Check.run(\"empty input\", () -> Check.eq(new int[0], new Solution().doubled(new int[0])));\n");
+        t.append("Check.run(\"single element\", () -> Check.eq(new int[]{6}, new Solution().doubled(new int[]{3})));\n");
+        t.append("Check.run(\"negative values\", () -> Check.eq(new int[]{-2}, new Solution().doubled(new int[]{-1})));\n");
+        t.append("Check.run(\"identity grid of one\", () -> Check.eq(new int[][]{{1}}, new Solution().grid(1)));\n");
+        t.append("Check.run(\"identity grid of three\", () -> Check.eq(new int[][]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, new Solution().grid(3)));\n");
+        t.append("Check.run(\"zeros stay zeros\", () -> Check.eq(new int[]{0, 0}, new Solution().doubled(new int[]{0, 0})));\n");
+        t.append("Check.run(\"large input is fast\", () -> { int[] a = new int[100000]; long t0 = System.nanoTime(); int[] r = new Solution().doubled(a);"
+                + " long ms = (System.nanoTime() - t0) / 1_000_000; Check.eq(100000, r.length); Check.isTrue(ms < 1500, \"too slow\"); });\n");
+        p.starterFilesJson = Json.write(Map.of("Solution.java", starter));
+        p.referenceJson = Json.write(Map.of("Solution.java", reference));
+        p.sampleTestsJson = Json.write(Map.of("TestMain.java", samples));
+        p.hiddenTestsJson = Json.write(Map.of("TestMain.java", t + "}}"));
+        assertNull(service.validate(p), "arrays compared with Check.eq must be compared by content");
+    }
 }

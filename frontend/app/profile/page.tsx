@@ -63,13 +63,13 @@ export default function Profile() {
         <Stat icon={<Trophy size={15} />} label="Mastered" value={stats?.mastered} sub={stats ? `of ${stats.conceptCount} concepts` : ""} />
       </div>
 
-      {/* activity calendar: one square per day, shaded by correct submissions */}
+      {/* activity calendar: one square per day, shaded by problems solved (practice and mock interviews) */}
       <section className="mb-8">
         <div className="mb-3 flex items-baseline justify-between gap-3">
           <h2 className="section-title">Activity</h2>
           {stats && <span className="text-[13px] text-label3">{stats.yearTotal} correct {stats.yearTotal === 1 ? "submission" : "submissions"} · {stats.activeDays} days in the last year</span>}
         </div>
-        <div className="card p-5">{stats ? <Heatmap days={stats.days} today={stats.today} /> : <div className="skeleton h-[130px]" />}</div>
+        <div className="card p-5">{stats ? <Heatmap days={stats.days} today={stats.today} interview={stats.interviewDays} /> : <div className="skeleton h-[130px]" />}</div>
       </section>
 
       {/* activity chart */}

@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class InterviewProblemService {
-    public static final int CONTENT_VERSION = 1;
+    public static final int CONTENT_VERSION = 2;   // 2: problems are built around an angle (ProblemAngles); version 1 problems all looked alike and are no longer served
     private static final int MAX_TRIES = 5;
     private static final int MIN_HIDDEN_TESTS = 8;
     private static final long COOLDOWN_MS = 30_000;
@@ -41,6 +41,8 @@ public class InterviewProblemService {
             r -> { Thread t = new Thread(r, "interview-problems"); t.setDaemon(true); return t; });
     private final ConcurrentHashMap<String, CompletableFuture<InterviewProblem>> inflight = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> failedAt = new ConcurrentHashMap<>();
+    /** How many times writing a problem of a kind (topic and angle) failed since it last worked: a kind that keeps failing is tried less often. */
+    private final ConcurrentHashMap<String, Integer> angleFailures = new ConcurrentHashMap<>();
 
     public InterviewProblemService(InterviewProblemRepo repo, CodeRunner runner, AiClient ai, InterviewQuota quota) {
         this.repo = repo; this.runner = runner; this.ai = ai; this.quota = quota;
@@ -59,11 +61,16 @@ public class InterviewProblemService {
      */
     public InterviewProblem pick(Long userId, Topic topic, int difficulty, Set<Long> seen, Set<Long> alreadyInThisInterview, long waitMs) {
         List<InterviewProblem> exact = bank(topic, difficulty);
-        Optional<InterviewProblem> fresh = exact.stream().filter(p -> !seen.contains(p.id) && !alreadyInThisInterview.contains(p.id)).findFirst();
+        List<String> met = anglesMet(topic, seen);
+        List<InterviewProblem> unseen = exact.stream().filter(p -> !seen.contains(p.id) && !alreadyInThisInterview.contains(p.id)).collect(Collectors.toCollection(ArrayList::new));
+        Collections.shuffle(unseen);
+        // a stored problem of a kind the learner has not met yet is served at once; one of a kind they know is only a fallback
+        Optional<InterviewProblem> fresh = unseen.stream().filter(p -> p.angle == null || !met.contains(p.angle)).findFirst();
         if (fresh.isPresent()) return fresh.get();
         InterviewProblem made = null;
-        if (ai != null && ai.isConfigured()) made = made(userId, topic, difficulty, exact, waitMs);
+        if (ai != null && ai.isConfigured()) made = made(userId, topic, difficulty, exact, met, waitMs);
         if (made != null) return made;
+        if (!unseen.isEmpty()) return unseen.get(0);
         // nothing new could be made (AI limit, busy, failing): the nearest difficulty the learner has not seen, then anything
         List<InterviewProblem> near = new ArrayList<>();
         for (int d = 1; d <= 3; d++) near.addAll(bank(topic, d));
@@ -73,9 +80,23 @@ public class InterviewProblemService {
                 .orElse(null);
     }
 
-    private InterviewProblem made(Long userId, Topic topic, int difficulty, List<InterviewProblem> bank, long waitMs) {
+    /** The kinds of problem (angles) of this topic that the learner has already been asked. */
+    private List<String> anglesMet(Topic topic, Set<Long> seen) {
+        if (seen.isEmpty()) return List.of();
+        return repo.findAllById(seen).stream().filter(p -> topic.id.equals(p.topic) && p.angle != null).map(p -> p.angle).toList();
+    }
+
+    /** The angle for the next problem of a topic: the least used in the bank, and not one the learner has met. */
+    ProblemAngles.Angle nextAngle(Topic topic, Collection<String> met) {
+        Map<String, Integer> used = new HashMap<>();
+        for (InterviewProblem p : repo.findByTopicAndValidatedTrue(topic.id)) if (current(p) && p.angle != null) used.merge(p.angle, 1, Integer::sum);
+        for (var a : ProblemAngles.of(topic)) { int failed = angleFailures.getOrDefault(topic.id + ":" + a.key(), 0); if (failed > 0) used.merge(a.key(), failed, Integer::sum); }
+        return ProblemAngles.choose(topic, used, met, new Random());
+    }
+
+    private InterviewProblem made(Long userId, Topic topic, int difficulty, List<InterviewProblem> bank, Collection<String> met, long waitMs) {
         String key = topic.id + ":" + difficulty;
-        return shared(key, userId, () -> generate(topic, difficulty, bank), waitMs);
+        return shared(key, userId, () -> generate(topic, difficulty, bank, nextAngle(topic, met)), waitMs);
     }
 
     /** Runs {@code job} once per key however many learners ask at once. */
@@ -111,7 +132,7 @@ public class InterviewProblemService {
     public void warm(Topic topic, int difficulty) {
         try {
             if (ai == null || !ai.isConfigured() || !quota.hasHeadroom(null, 12)) return;
-            made(null, topic, difficulty, bank(topic, difficulty), 0);
+            made(null, topic, difficulty, bank(topic, difficulty), List.of(), 0);
         } catch (Exception e) { System.err.println("[interview] warm skipped: " + e.getMessage()); }
     }
 
@@ -119,17 +140,23 @@ public class InterviewProblemService {
     boolean idle() { return inflight.isEmpty(); }
 
     // ---- generation ----
-    InterviewProblem generate(Topic topic, int difficulty, List<InterviewProblem> bank) {
-        String avoid = bank.stream().map(p -> p.title).collect(Collectors.joining("; "));
+    InterviewProblem generate(Topic topic, int difficulty, List<InterviewProblem> bank, ProblemAngles.Angle angle) {
+        // titles already used for this topic (any difficulty), newest first, so the model does not write the same thing again
+        List<String> titles = new ArrayList<>(bank.stream().map(p -> p.title).toList());
+        repo.findByTopicAndValidatedTrue(topic.id).stream().filter(InterviewProblemService::current).sorted(Comparator.comparing((InterviewProblem p) -> p.createdAt).reversed())
+                .limit(30).map(p -> p.title).filter(t -> !titles.contains(t)).forEach(titles::add);
+        String avoid = String.join("; ", titles);
+        String setting = ProblemAngles.SETTINGS.get(new Random().nextInt(ProblemAngles.SETTINGS.size()));
         String feedback = "";
         for (int attempt = 1; attempt <= MAX_TRIES; attempt++) {
             try {
-                String prompt = ProblemPrompts.user(topic, difficulty, avoid, ProblemPrompts.structureRule(topic)) + feedback;
+                String prompt = ProblemPrompts.user(topic, difficulty, avoid, ProblemPrompts.structureRule(topic), angle, setting) + feedback;
                 String raw = ai.converse(quota, ai.model(), ProblemPrompts.SYSTEM, List.of(new AiClient.Msg("user", prompt)), true);
                 InterviewProblem p = parse(raw, topic, difficulty);
                 String problem = validate(p);
                 if (problem == null) {
-                    p.validated = true; p.contentVersion = CONTENT_VERSION;
+                    p.validated = true; p.contentVersion = CONTENT_VERSION; p.angle = angle == null ? null : angle.key();
+                    if (angle != null) angleFailures.remove(topic.id + ":" + angle.key());
                     return repo.save(p);
                 }
                 System.err.println("[interview] problem " + topic.id + "/" + difficulty + " try " + attempt + " rejected: " + problem);
@@ -140,6 +167,7 @@ public class InterviewProblemService {
                 System.err.println("[interview] problem " + topic.id + "/" + difficulty + " try " + attempt + " failed: " + e.getMessage());
             }
         }
+        if (angle != null) angleFailures.merge(topic.id + ":" + angle.key(), 1, Integer::sum);
         return null;
     }
 

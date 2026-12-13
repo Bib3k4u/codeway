@@ -1,6 +1,7 @@
 package com.codeway.service;
 
 import com.codeway.domain.*;
+import com.codeway.interview.InterviewQuestionRepo;
 import com.codeway.repo.*;
 import org.springframework.stereotype.Service;
 import java.time.*;
@@ -17,9 +18,10 @@ public class StatsService {
     private final MasteryRepo mastery;
     private final UserRepo users;
     private final ConceptCatalog catalog;
+    private final InterviewQuestionRepo interviewQuestions;
 
-    public StatsService(AttemptRepo attempts, EventRepo events, ChallengeRepo challenges, MasteryRepo mastery, UserRepo users, ConceptCatalog catalog) {
-        this.attempts = attempts; this.events = events; this.challenges = challenges; this.mastery = mastery; this.users = users; this.catalog = catalog;
+    public StatsService(AttemptRepo attempts, EventRepo events, ChallengeRepo challenges, MasteryRepo mastery, UserRepo users, ConceptCatalog catalog, InterviewQuestionRepo interviewQuestions) {
+        this.attempts = attempts; this.events = events; this.challenges = challenges; this.mastery = mastery; this.users = users; this.catalog = catalog; this.interviewQuestions = interviewQuestions;
     }
 
     /** @param tzOffsetMinutes the browser's Date.getTimezoneOffset() (minutes behind UTC, e.g. -330 for IST) */
@@ -42,6 +44,14 @@ public class StatsService {
             }
         }
 
+        // A problem solved in a mock interview counts like a correct submission: it fills the same calendar days and keeps the same streak.
+        Map<LocalDate, Integer> interviewPerDay = new TreeMap<>();
+        int interviewSolved = 0;
+        for (Instant t : interviewQuestions.solvedTimes(userId)) {
+            if (t == null) continue;
+            bump(perDay, t, zone); bump(interviewPerDay, t, zone); interviewSolved++;
+        }
+
         // streaks
         int current = 0;
         LocalDate d = perDay.getOrDefault(today, 0) > 0 ? today : today.minusDays(1);
@@ -55,13 +65,15 @@ public class StatsService {
         }
 
         LocalDate from = today.minusDays(WINDOW_DAYS - 1);
-        Map<String, Integer> days = new LinkedHashMap<>();
+        Map<String, Integer> days = new LinkedHashMap<>(), interviewDays = new LinkedHashMap<>();
         int activeDays = 0, yearTotal = 0;
         for (var e : perDay.entrySet()) {
             if (e.getKey().isBefore(from) || e.getKey().isAfter(today)) continue;
             days.put(e.getKey().toString(), e.getValue());
             activeDays++; yearTotal += e.getValue();
         }
+        for (var e : interviewPerDay.entrySet())
+            if (!e.getKey().isBefore(from) && !e.getKey().isAfter(today)) interviewDays.put(e.getKey().toString(), e.getValue());
 
         // Mastery counts a concept once, in whichever language it was mastered; the language picker does not change these totals.
         var rows = mastery.findByUserId(userId);
@@ -94,6 +106,8 @@ public class StatsService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("today", today.toString());
         out.put("days", days);
+        out.put("interviewDays", interviewDays);          // the part of `days` that came from mock interviews
+        out.put("interviewSolved", interviewSolved);
         out.put("currentStreak", current);
         out.put("longestStreak", longest);
         out.put("activeToday", perDay.getOrDefault(today, 0));

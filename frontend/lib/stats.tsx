@@ -5,7 +5,7 @@ import { useAuth } from "./auth";
 
 export interface RecentRow { title: string; concept: string; conceptTitle: string; passed: number; total: number; delta: number; at: string }
 export interface Stats {
-  today: string; days: Record<string, number>; currentStreak: number; longestStreak: number; activeToday: number;
+  today: string; days: Record<string, number>; interviewDays?: Record<string, number>; interviewSolved?: number; currentStreak: number; longestStreak: number; activeToday: number;
   activeDays: number; yearTotal: number; solved: number; submissions: number; runs: number; hints: number;
   minutesCoding: number; mastered: number; conceptCount: number; avgScore: number; joinedAt: string | null; recent: RecentRow[];
 }

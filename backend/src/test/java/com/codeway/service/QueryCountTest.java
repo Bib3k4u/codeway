@@ -96,7 +96,7 @@ class QueryCountTest {
         when(users.findById(7L)).thenReturn(Optional.empty());
         MasteryRepo mr = mock(MasteryRepo.class);
         when(mr.findByUserIdAndLanguage(7L, "java")).thenReturn(List.of());
-        var out = new StatsService(stats, mock(EventRepo.class), ch2, mr, users, new ConceptCatalog()).stats(7L, "java", 0);
+        var out = new StatsService(stats, mock(EventRepo.class), ch2, mr, users, new ConceptCatalog(), mock(com.codeway.interview.InterviewQuestionRepo.class)).stats(7L, "java", 0);
         assertEquals(8, ((List<?>) out.get("recent")).size());
         verify(ch2, never()).findById(any());
         verify(ch2, times(1)).findAllById(any());
