@@ -28,7 +28,7 @@ export default function Notes({ id, notes, onNotes, askSam, askDisabled, flushRe
   }, [flushRef]);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const blocks = notes.filter((n) => n.parentId === null);
+  const blocks = notes.filter((n) => n.parentId == null);
   const guard = async (job: () => Promise<IvNote[]>) => {
     setError(null);
     try { onNotes(await job()); }

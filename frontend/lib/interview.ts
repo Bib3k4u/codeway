@@ -24,7 +24,7 @@ export interface IvResult {
 }
 export interface IvCustomResult { compiled: boolean; diagnostics: Diagnostic[]; stdout: string; stderr: string; timedOut: boolean }
 /** One entry on the shared notes pad: a block (note or dry run, parentId null) or a reply in a block's thread. Written by "you" or "sam". */
-export interface IvNote { id: number; parentId: number | null; author: "you" | "sam"; kind: "note" | "dryrun" | "reply"; text: string; status: "todo" | "answered" | "checked" | "retry" | null; at: number }
+export interface IvNote { id: number; parentId?: number | null; author: "you" | "sam"; kind: "note" | "dryrun" | "reply"; text: string; status?: "todo" | "answered" | "checked" | "retry" | null; at: number }
 export interface IvCurrent {
   index: number; problem: IvProblem; files: Files; lastRun: IvResult | null; hintsUsed: number; runs: number; submits: number; solved: boolean;
   bestPassed: number; bestTotal: number; notes: IvNote[];
@@ -47,7 +47,7 @@ export interface ReportQuestion {
   runs: number; submits: number; minutes: number; attempted: boolean; total: number; feedback: string; strengths?: string[]; improvements?: string[];
   estimated?: boolean; complexityClaimed?: string; complexityCorrect?: boolean | null;
   breakdown?: { correctness: Score; approach: Score; complexity: Score; quality: Score; understanding: Score; communication: Score; hints: number; time: number };
-  pad?: { id: number; parentId: number | null; author: "you" | "sam"; kind: "note" | "dryrun" | "reply"; text: string; status: string | null }[];
+  pad?: { id: number; parentId?: number | null; author: "you" | "sam"; kind: "note" | "dryrun" | "reply"; text: string; status?: string | null }[];
   reference?: { solution: string; notes?: { approach?: string; bruteForce?: string; optimalTime?: string; optimalSpace?: string; pitfalls?: string[]; followUps?: string[] } };
 }
 export interface Report {

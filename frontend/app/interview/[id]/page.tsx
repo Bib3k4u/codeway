@@ -266,7 +266,7 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-sep px-2" role="tablist" aria-label="Problem or notes">
               <button role="tab" aria-selected={leftTab === "problem"} onClick={() => setLeftTab("problem")} className={`btn btn-sm ${leftTab === "problem" ? "btn-secondary" : "btn-ghost"}`}>Problem</button>
               <button role="tab" aria-selected={leftTab === "notes"} onClick={() => setLeftTab("notes")} className={`btn btn-sm ${leftTab === "notes" ? "btn-secondary" : "btn-ghost"}`} title="Think on paper and dry run your code. Sam can read and write here too.">
-                <NotebookPen size={13} />Notes{notes.length > 0 && <span className="text-label3">{notes.filter((n) => n.parentId === null).length}</span>}
+                <NotebookPen size={13} />Notes{notes.length > 0 && <span className="text-label3">{notes.filter((n) => n.parentId == null).length}</span>}
                 {unseen && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-fill)]" aria-label="Sam wrote something" />}
               </button>
             </div>
@@ -564,9 +564,9 @@ function QuestionReport({ q }: { q: ReportQuestion }) {
       {q.complexityClaimed && <p className="text-[13px] text-label2">You said: <span className="font-medium">{q.complexityClaimed}</span>{q.complexityCorrect === true ? " (correct)" : q.complexityCorrect === false ? " (not quite)" : ""}</p>}
       <div className="grid gap-3 sm:grid-cols-2"><ListCard title="Did well" items={q.strengths ?? []} /><ListCard title="Improve" items={q.improvements ?? []} /></div>
       {!!q.pad?.length && (
-        <details className="text-[13.5px]"><summary className="cursor-pointer font-medium">Your notes pad ({q.pad.filter((n) => n.parentId === null).length})</summary>
+        <details className="text-[13.5px]"><summary className="cursor-pointer font-medium">Your notes pad ({q.pad.filter((n) => n.parentId == null).length})</summary>
           <div className="mt-2 space-y-2">
-            {q.pad.filter((n) => n.parentId === null).map((b) => (
+            {q.pad.filter((n) => n.parentId == null).map((b) => (
               <div key={b.id} className="rounded-lg border border-sep p-2.5">
                 <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-label3">{b.author === "sam" ? "Sam" : "You"} · {b.kind === "dryrun" ? "dry run" : "note"}{b.status ? ` · ${b.status}` : ""}</div>
                 <pre className="whitespace-pre-wrap break-words font-mono text-[12.5px]">{b.text}</pre>
