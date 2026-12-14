@@ -19,6 +19,7 @@ class InterviewReportServiceTest {
     @Autowired InterviewQuestionRepo questions;
     @Autowired InterviewMessageRepo messages;
     @Autowired InterviewProblemRepo problems;
+    @Autowired InterviewNoteRepo notes;
     @Autowired TopicScoreRepo topicScores;
 
     InterviewJudge judge;
@@ -28,7 +29,7 @@ class InterviewReportServiceTest {
 
     @BeforeEach void setUp() {
         judge = mock(InterviewJudge.class);
-        service = new InterviewReportService(sessions, questions, messages, problems, topicScores, judge);
+        service = new InterviewReportService(sessions, questions, messages, problems, topicScores, judge, notes);
         InterviewProblem p = InterviewProblemServiceTest.problem();
         p.topic = "two-pointers"; p.validated = true; p.contentVersion = 1; p.expectedMinutes = 20;
         p = problems.save(p);
@@ -166,5 +167,24 @@ class InterviewReportServiceTest {
     private TopicScore score(String topic, double score, int samples) {
         TopicScore t = new TopicScore(); t.userId = 5L; t.topic = topic; t.score = score; t.samples = samples;
         return t;
+    }
+
+    @Test void theJudgeReadsTheNotesPadAndTheReportKeepsIt() {
+        InterviewNote dry = new InterviewNote();
+        dry.sessionId = session.id; dry.questionId = question.id; dry.author = InterviewNote.SAM; dry.kind = InterviewNote.DRYRUN; dry.status = InterviewNote.CHECKED;
+        dry.text = "Trace [1,2,3] with k=2"; dry.createdAt = Instant.now(); dry.updatedAt = dry.createdAt;
+        dry = notes.save(dry);
+        InterviewNote mine = new InterviewNote();
+        mine.sessionId = session.id; mine.questionId = question.id; mine.parentId = dry.id; mine.author = InterviewNote.YOU; mine.kind = InterviewNote.REPLY;
+        mine.text = "left=0 right=1 sum=3"; mine.createdAt = Instant.now(); mine.updatedAt = mine.createdAt;
+        notes.save(mine);
+        var sent = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(judge.judgeQuestion(any(), sent.capture(), anyString(), anyString(), anyInt(), anyInt())).thenReturn(Optional.of(judged()));
+        when(judge.narrate(anyString(), anyString())).thenReturn(Optional.empty());
+        service.build(session.id);
+        assertTrue(sent.getValue().contains("NOTES PAD"));
+        assertTrue(sent.getValue().contains("left=0 right=1 sum=3"));
+        var report = Json.M.valueToTree(Json.any(sessions.findById(session.id).orElseThrow().reportJson));
+        assertEquals(2, report.path("questions").get(0).path("pad").size());
     }
 }

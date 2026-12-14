@@ -22,13 +22,14 @@ public class InterviewReportService {
     private final InterviewProblemRepo problems;
     private final TopicScoreRepo topicScores;
     private final InterviewJudge judge;
+    private final InterviewNoteRepo notes;
     private final ExecutorService pool = new ThreadPoolExecutor(1, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(50),
             r -> { Thread t = new Thread(r, "interview-reports"); t.setDaemon(true); return t; });
     private final Set<Long> inflight = ConcurrentHashMap.newKeySet();
 
     public InterviewReportService(InterviewSessionRepo sessions, InterviewQuestionRepo questions, InterviewMessageRepo messages, InterviewProblemRepo problems,
-                                  TopicScoreRepo topicScores, InterviewJudge judge) {
-        this.sessions = sessions; this.questions = questions; this.messages = messages; this.problems = problems; this.topicScores = topicScores; this.judge = judge;
+                                  TopicScoreRepo topicScores, InterviewJudge judge, InterviewNoteRepo notes) {
+        this.notes = notes; this.sessions = sessions; this.questions = questions; this.messages = messages; this.problems = problems; this.topicScores = topicScores; this.judge = judge;
     }
 
     /** Starts the report in the background unless it is already being made. */
@@ -66,7 +67,8 @@ public class InterviewReportService {
                 items.add(item);
                 continue;
             }
-            Optional<InterviewJudge.Judgement> j = judge.judgeQuestion(p, transcript(msgs), Json.files(q.filesJson).getOrDefault("Solution.java", ""), resultsLine(q), q.hintsUsed, (int) minutes);
+            item.put("pad", padItems(q.id));
+            Optional<InterviewJudge.Judgement> j = judge.judgeQuestion(p, transcript(msgs) + padForJudge(q.id), Json.files(q.filesJson).getOrDefault("Solution.java", ""), resultsLine(q), q.hintsUsed, (int) minutes);
             allFromModel &= j.isPresent();
             ScoreCalculator.Judged judged = j.map(InterviewJudge.Judgement::judged).orElseGet(() -> ScoreCalculator.estimate(q.solved, q.testsPassed, q.testsTotal));
             ScoreCalculator.Breakdown b = ScoreCalculator.score(q.solved, q.testsPassed, q.testsTotal, q.hintsUsed, q.solvedAtSecond, p.expectedMinutes, judged);
@@ -131,6 +133,22 @@ public class InterviewReportService {
         Object notes = Json.any(p.notesJson);
         r.put("notes", notes);
         return r;
+    }
+
+    private List<Map<String, Object>> padItems(Long questionId) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (InterviewNote n : notes.findByQuestionIdOrderById(questionId)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", n.id); m.put("parentId", n.parentId); m.put("author", n.author); m.put("kind", n.kind); m.put("text", n.text); m.put("status", n.status);
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** What the candidate worked out on the notes pad (their notes and dry runs, and the interviewer's checks), so the judge sees reasoning that was never said aloud. */
+    private String padForJudge(Long questionId) {
+        List<InterviewNote> pad = notes.findByQuestionIdOrderById(questionId);
+        return pad.isEmpty() ? "" : "\n[NOTES PAD, written during the question]\n" + InterviewerPrompts.notesPad(pad);
     }
 
     static String transcript(List<InterviewMessage> msgs) {

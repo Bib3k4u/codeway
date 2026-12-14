@@ -23,8 +23,10 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final Map<String, Deque<Long>> hits = new ConcurrentHashMap<>();
 
     private static Rule ruleFor(String method, String path) {
-        if (!"POST".equals(method) && !"PUT".equals(method) && !path.startsWith("/api/lessons")) return null;
+        boolean notes = path.startsWith("/api/interviews") && path.contains("/notes");
+        if (!"POST".equals(method) && !"PUT".equals(method) && !(notes && "DELETE".equals(method)) && !path.startsWith("/api/lessons")) return null;
         if (path.startsWith("/api/interviews")) {                 // mock interviews: runs cost CPU, messages cost AI calls
+            if (notes) return new Rule("iv-notes", 90, 60_000);   // the pad saves as the candidate types
             if (path.endsWith("/run") || path.endsWith("/custom")) return new Rule("iv-run", 20, 60_000);
             if (path.endsWith("/submit")) return new Rule("iv-submit", 8, 60_000);
             if (path.endsWith("/speech")) return new Rule("iv-speech", 30, 60_000);          // Sam's voice: uses the server's CPU

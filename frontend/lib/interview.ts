@@ -23,9 +23,11 @@ export interface IvResult {
   allPassed?: boolean;
 }
 export interface IvCustomResult { compiled: boolean; diagnostics: Diagnostic[]; stdout: string; stderr: string; timedOut: boolean }
+/** One entry on the shared notes pad: a block (note or dry run, parentId null) or a reply in a block's thread. Written by "you" or "sam". */
+export interface IvNote { id: number; parentId: number | null; author: "you" | "sam"; kind: "note" | "dryrun" | "reply"; text: string; status: "todo" | "answered" | "checked" | "retry" | null; at: number }
 export interface IvCurrent {
   index: number; problem: IvProblem; files: Files; lastRun: IvResult | null; hintsUsed: number; runs: number; submits: number; solved: boolean;
-  bestPassed: number; bestTotal: number;
+  bestPassed: number; bestTotal: number; notes: IvNote[];
 }
 export interface IvSession {
   id: number; status: "PREPARING" | "ACTIVE" | "COMPLETED" | "CANCELLED"; mode: string; topic: string | null; topicLabel: string; durationMin: number;
@@ -45,6 +47,7 @@ export interface ReportQuestion {
   runs: number; submits: number; minutes: number; attempted: boolean; total: number; feedback: string; strengths?: string[]; improvements?: string[];
   estimated?: boolean; complexityClaimed?: string; complexityCorrect?: boolean | null;
   breakdown?: { correctness: Score; approach: Score; complexity: Score; quality: Score; understanding: Score; communication: Score; hints: number; time: number };
+  pad?: { id: number; parentId: number | null; author: "you" | "sam"; kind: "note" | "dryrun" | "reply"; text: string; status: string | null }[];
   reference?: { solution: string; notes?: { approach?: string; bruteForce?: string; optimalTime?: string; optimalSpace?: string; pitfalls?: string[]; followUps?: string[] } };
 }
 export interface Report {
@@ -74,6 +77,9 @@ export const ivApi = {
   submit: (id: number, files: Files) => api<IvResult>(`/interviews/${id}/submit`, { files }),
   custom: (id: number, files: Files, code: string) => api<IvCustomResult>(`/interviews/${id}/custom`, { files, code }),
   say: (id: number, text: string, spoken: boolean, files: Files) => api<IvSession>(`/interviews/${id}/messages`, { text, spoken, files }),
+  addNote: (id: number, text: string, kind: "note" | "dryrun" | "reply", parentId?: number) => api<IvNote[]>(`/interviews/${id}/notes`, { text, kind, parentId: parentId ?? null }),
+  editNote: (id: number, noteId: number, text: string) => api<IvNote[]>(`/interviews/${id}/notes/${noteId}`, { text }, "PUT"),
+  deleteNote: (id: number, noteId: number) => api<IvNote[]>(`/interviews/${id}/notes/${noteId}`, undefined, "DELETE"),
   switchTo: (id: number, index: number, files: Files) => api<IvSession>(`/interviews/${id}/switch`, { index, files }),
   next: (id: number) => api<IvSession>(`/interviews/${id}/next`, {}),
   end: (id: number) => api<IvSession>(`/interviews/${id}/end`, {}),
@@ -321,32 +327,4 @@ export function useSpeaker(enabled: boolean, interviewId?: number) {
   /** For a click: speaks even if the browser had blocked the automatic one. */
   const speakFromClick = useCallback((text: string, messageId?: number) => { stopVoice(); setBlocked(false); say(text, messageId); }, [stopVoice, say]);
   return { supported, speaking, blocked, speak, speakFromClick, cancel };
-}
-
-/** A call to try, built from the starter's method signature: `new Solution().name(new int[]{}, 0)`. */
-export function starterCall(files: Files): string {
-  const src = files["Solution.java"] ?? "";
-  const m = /public\s+(?:static\s+)?[\w<>\[\],.? ]+?\s+(\w+)\s*\(([^)]*)\)\s*(?:throws [\w., ]+)?\{/.exec(src);
-  if (!m) return "new Solution()";
-  const sample = (type: string): string => {
-    const t = type.trim().replace(/final\s+/, "").replace(/\s+/g, " ");
-    if (/^(int|short|byte)$/.test(t)) return "0";
-    if (t === "long") return "0L";
-    if (/^(double|float)$/.test(t)) return "0.0";
-    if (t === "boolean") return "false";
-    if (t === "char") return "'a'";
-    if (t === "String") return '""';
-    if (/\[\]\[\]$/.test(t)) return `new ${t.replace(/\[\]\[\]$/, "[0][0]")}`;
-    if (/\[\]$/.test(t)) return `new ${t.replace(/\[\]$/, "[0]")}`;
-    if (/^List</.test(t)) return "new ArrayList<>()";
-    if (/^(Map|HashMap)</.test(t)) return "new HashMap<>()";
-    if (/^Set</.test(t)) return "new HashSet<>()";
-    return "null";
-  };
-  // split the parameters on top-level commas (generic types contain commas)
-  const params: string[] = []; let depth = 0, cur = "";
-  for (const ch of m[2]) { if (ch === "<") depth++; if (ch === ">") depth--; if (ch === "," && depth === 0) { params.push(cur); cur = ""; } else cur += ch; }
-  if (cur.trim()) params.push(cur);
-  const args = params.map((p) => sample(p.trim().replace(/\s+\w+$/, "")));
-  return `new Solution().${m[1]}(${args.join(", ")})`;
 }

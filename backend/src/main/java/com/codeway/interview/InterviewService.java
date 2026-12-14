@@ -27,12 +27,14 @@ public class InterviewService {
     private static final int MAX_FILES = 6;
     private static final int MAX_MESSAGE_CHARS = 4_000;
     private static final int MAX_SUBMITS_PER_QUESTION = 8;
+    private static final int MAX_NOTE_BLOCKS = 40, MAX_NOTE_REPLIES = 120, MAX_BLOCK_CHARS = 4_000, MAX_REPLY_CHARS = 1_500;
     private static final Lang LANG = Lang.JAVA;
 
     private final InterviewSessionRepo sessions;
     private final InterviewQuestionRepo questions;
     private final InterviewMessageRepo messages;
     private final InterviewSnapshotRepo snapshots;
+    private final InterviewNoteRepo notes;
     private final InterviewProblemRepo problems;
     private final InterviewProblemService bank;
     private final InterviewerService interviewer;
@@ -44,14 +46,14 @@ public class InterviewService {
 
     @org.springframework.beans.factory.annotation.Autowired
     public InterviewService(InterviewSessionRepo sessions, InterviewQuestionRepo questions, InterviewMessageRepo messages, InterviewSnapshotRepo snapshots,
-                            InterviewProblemRepo problems, InterviewProblemService bank, InterviewerService interviewer, InterviewReportService reports, CodeRunner runner,
-                            @Value("${codeway.interview.per-day:3}") int perDay) {
-        this(sessions, questions, messages, snapshots, problems, bank, interviewer, reports, runner, perDay, Clock.systemUTC());
+                            InterviewNoteRepo notes, InterviewProblemRepo problems, InterviewProblemService bank, InterviewerService interviewer, InterviewReportService reports,
+                            CodeRunner runner, @Value("${codeway.interview.per-day:3}") int perDay) {
+        this(sessions, questions, messages, snapshots, notes, problems, bank, interviewer, reports, runner, perDay, Clock.systemUTC());
     }
 
-    InterviewService(InterviewSessionRepo sessions, InterviewQuestionRepo questions, InterviewMessageRepo messages, InterviewSnapshotRepo snapshots,
+    InterviewService(InterviewSessionRepo sessions, InterviewQuestionRepo questions, InterviewMessageRepo messages, InterviewSnapshotRepo snapshots, InterviewNoteRepo notes,
                      InterviewProblemRepo problems, InterviewProblemService bank, InterviewerService interviewer, InterviewReportService reports, CodeRunner runner, int perDay, Clock clock) {
-        this.sessions = sessions; this.questions = questions; this.messages = messages; this.snapshots = snapshots; this.problems = problems;
+        this.sessions = sessions; this.questions = questions; this.messages = messages; this.snapshots = snapshots; this.notes = notes; this.problems = problems;
         this.bank = bank; this.interviewer = interviewer; this.reports = reports; this.runner = runner; this.perDay = perDay; this.clock = clock;
         for (int i = 0; i < locks.length; i++) locks[i] = new Object();
     }
@@ -492,10 +494,11 @@ public class InterviewService {
         if (said.isEmpty()) throw fail(HttpStatus.BAD_REQUEST, "Say or type something first.");
         if (said.length() > MAX_MESSAGE_CHARS) said = said.substring(0, MAX_MESSAGE_CHARS);
         InterviewSession s; InterviewQuestion q; InterviewProblem p; Map<String, String> code; List<InterviewMessage> transcript; long left; int count;
-        List<InterviewerPrompts.Overview> overview;
+        List<InterviewerPrompts.Overview> overview; List<InterviewNote> pad;
         synchronized (lock(id)) {
             s = sessions.findById(id).orElseThrow(); requireActive(s);
             q = currentQuestion(s); p = problem(q); code = sanitize(p, files);
+            pad = notes.findByQuestionIdOrderById(q.id);
             q.filesJson = Json.write(code); questions.save(q);
             transcript = messages.findBySessionIdOrderById(id);
             snapshot(q, "message", code, "Code when the candidate spoke");
@@ -503,7 +506,7 @@ public class InterviewService {
             left = secondsLeft(s); count = planOf(s).size();
             overview = overview(s, q);
         }
-        InterviewerService.Reply reply = interviewer.reply(s, p, q, transcript, said, spoken, code, left, count, overview);   // the model call is outside the lock
+        InterviewerService.Reply reply = interviewer.reply(s, p, q, transcript, said, spoken, code, left, count, overview, pad);   // the model call is outside the lock
         synchronized (lock(id)) {
             InterviewSession fresh = sessions.findById(id).orElseThrow();
             fresh.aiCalls = Math.max(fresh.aiCalls, s.aiCalls);
@@ -511,6 +514,7 @@ public class InterviewService {
             InterviewQuestion fq = questions.findById(q.id).orElseThrow();
             if (reply.hint()) { fq.hintsUsed++; questions.save(fq); }
             say(fresh, fq, InterviewMessage.INTERVIEWER, reply.hint() ? "hint" : "chat", reply.text(), false);
+            applyPadActions(fq, reply.notes());
             return render(fresh);
         }
     }
@@ -526,6 +530,99 @@ public class InterviewService {
         }).toList();
     }
 
+    // ---- the shared notes pad (the candidate and the interviewer both write on it; each edits only what it wrote) ----
+    private List<InterviewViews.Note> noteViews(Long questionId) {
+        return notes.findByQuestionIdOrderById(questionId).stream()
+                .map(n -> new InterviewViews.Note(n.id, n.parentId, n.author, n.kind, n.text, n.status, n.updatedAt.toEpochMilli())).toList();
+    }
+
+    /** Adds a block (a note or a dry run) or, with {@code parentId}, a reply in a block's thread, for the problem the candidate is on. Returns that problem's whole pad. */
+    public List<InterviewViews.Note> addNote(Long userId, Long id, String text, String kind, Long parentId) {
+        owned(userId, id);
+        String t = text == null ? "" : text.stripTrailing();
+        if (t.length() > (parentId == null ? MAX_BLOCK_CHARS : MAX_REPLY_CHARS)) throw fail(HttpStatus.BAD_REQUEST, "That note is too long.");
+        if (parentId != null && t.isBlank()) throw fail(HttpStatus.BAD_REQUEST, "Write something first.");
+        synchronized (lock(id)) {
+            InterviewSession s = sessions.findById(id).orElseThrow(); requireActive(s);
+            InterviewQuestion q = currentQuestion(s);
+            InterviewNote n = new InterviewNote();
+            n.sessionId = id; n.questionId = q.id; n.author = InterviewNote.YOU; n.text = t;
+            if (parentId == null) {
+                if (notes.countByQuestionIdAndParentIdIsNull(q.id) >= MAX_NOTE_BLOCKS) throw fail(HttpStatus.BAD_REQUEST, "This problem's notes are full. Delete one first.");
+                n.kind = InterviewNote.DRYRUN.equals(kind) ? InterviewNote.DRYRUN : InterviewNote.NOTE;
+            } else {
+                InterviewNote parent = notes.findById(parentId).filter(x -> q.id.equals(x.questionId) && x.parentId == null).orElseThrow(() -> fail(HttpStatus.NOT_FOUND, "Note not found."));
+                if (notes.countByQuestionIdAndParentIdIsNotNull(q.id) >= MAX_NOTE_REPLIES) throw fail(HttpStatus.BAD_REQUEST, "This problem's notes are full.");
+                n.parentId = parentId; n.kind = InterviewNote.REPLY;
+                if (InterviewNote.DRYRUN.equals(parent.kind) && InterviewNote.SAM.equals(parent.author)) { parent.status = InterviewNote.ANSWERED; parent.updatedAt = now(); notes.save(parent); }   // the interviewer's dry run now has an answer to check
+            }
+            n.createdAt = now(); n.updatedAt = n.createdAt;
+            notes.save(n);
+            return noteViews(q.id);
+        }
+    }
+
+    /** Changes the text of the candidate's own note or reply. */
+    public List<InterviewViews.Note> editNote(Long userId, Long id, Long noteId, String text) {
+        owned(userId, id);
+        String t = text == null ? "" : text.stripTrailing();
+        synchronized (lock(id)) {
+            InterviewSession s = sessions.findById(id).orElseThrow(); requireActive(s);
+            InterviewQuestion q = currentQuestion(s);
+            InterviewNote n = notes.findById(noteId).filter(x -> q.id.equals(x.questionId) && InterviewNote.YOU.equals(x.author)).orElseThrow(() -> fail(HttpStatus.NOT_FOUND, "Note not found."));
+            if (t.length() > (n.parentId == null ? MAX_BLOCK_CHARS : MAX_REPLY_CHARS)) throw fail(HttpStatus.BAD_REQUEST, "That note is too long.");
+            n.text = t; n.updatedAt = now();
+            notes.save(n);
+            return noteViews(q.id);
+        }
+    }
+
+    /** Deletes the candidate's own note (and the replies under it) or reply. */
+    public List<InterviewViews.Note> deleteNote(Long userId, Long id, Long noteId) {
+        owned(userId, id);
+        synchronized (lock(id)) {
+            InterviewSession s = sessions.findById(id).orElseThrow(); requireActive(s);
+            InterviewQuestion q = currentQuestion(s);
+            InterviewNote n = notes.findById(noteId).filter(x -> q.id.equals(x.questionId) && InterviewNote.YOU.equals(x.author)).orElseThrow(() -> fail(HttpStatus.NOT_FOUND, "Note not found."));
+            if (n.parentId == null) notes.deleteByParentId(n.id);
+            notes.delete(n);
+            return noteViews(q.id);
+        }
+    }
+
+    /**
+     * Does what the interviewer asked for on the pad. It can add a block of its own, reply in any block's thread (this is how it corrects the candidate's
+     * note, or checks a dry run and marks it checked or for another look), and rewrite its own blocks. Nothing else: the candidate's text is never changed.
+     */
+    private void applyPadActions(InterviewQuestion q, List<InterviewerService.NoteAction> actions) {
+        if (actions == null || actions.isEmpty()) return;
+        List<InterviewNote> pad = new ArrayList<>(notes.findByQuestionIdOrderById(q.id));
+        for (InterviewerService.NoteAction a : actions) {
+            String text = a.text().length() > (a.op().equals("reply") ? MAX_REPLY_CHARS : MAX_BLOCK_CHARS) ? a.text().substring(0, a.op().equals("reply") ? MAX_REPLY_CHARS : MAX_BLOCK_CHARS) : a.text();
+            InterviewNote target = a.block() == null ? null : pad.stream().filter(x -> x.id.equals(a.block()) && x.parentId == null).findFirst().orElse(null);
+            if (a.op().equals("add")) {
+                if (pad.stream().filter(x -> x.parentId == null).count() >= MAX_NOTE_BLOCKS) continue;
+                InterviewNote n = new InterviewNote();
+                n.sessionId = q.sessionId; n.questionId = q.id; n.author = InterviewNote.SAM; n.text = text;
+                n.kind = InterviewNote.DRYRUN.equals(a.kind()) ? InterviewNote.DRYRUN : InterviewNote.NOTE;
+                n.status = InterviewNote.DRYRUN.equals(n.kind) ? InterviewNote.TODO : null;
+                n.createdAt = now(); n.updatedAt = n.createdAt;
+                pad.add(notes.save(n));
+            } else if (target == null) {
+                continue;                                                   // a block that does not exist on this problem
+            } else if (a.op().equals("reply")) {
+                if (pad.stream().filter(x -> x.parentId != null).count() >= MAX_NOTE_REPLIES) continue;
+                InterviewNote n = new InterviewNote();
+                n.sessionId = q.sessionId; n.questionId = q.id; n.parentId = target.id; n.author = InterviewNote.SAM; n.kind = InterviewNote.REPLY; n.text = text;
+                n.createdAt = now(); n.updatedAt = n.createdAt;
+                pad.add(notes.save(n));
+                if (a.status() != null && InterviewNote.DRYRUN.equals(target.kind)) { target.status = a.status(); target.updatedAt = now(); notes.save(target); }
+            } else if (a.op().equals("revise") && InterviewNote.SAM.equals(target.author)) {
+                target.text = text; target.updatedAt = now(); notes.save(target);
+            }
+        }
+    }
+
     // ---- rendering ----
     private InterviewViews.Session render(InterviewSession s) {
         List<InterviewQuestion> qs = questions.findBySessionIdOrderByIdx(s.id);
@@ -539,7 +636,7 @@ public class InterviewService {
         if (s.status.equals(InterviewSession.ACTIVE) && !qs.isEmpty()) {
             InterviewQuestion q = qs.stream().filter(x -> x.idx == s.currentIndex).findFirst().orElse(qs.get(qs.size() - 1));
             InterviewProblem p = byId.get(q.problemId);
-            current = new InterviewViews.Current(q.idx, problemView(p), Json.files(q.filesJson), Json.any(q.lastRunJson), q.hintsUsed, q.runs, q.submits, q.solved, q.testsPassed, q.testsTotal);
+            current = new InterviewViews.Current(q.idx, problemView(p), Json.files(q.filesJson), Json.any(q.lastRunJson), q.hintsUsed, q.runs, q.submits, q.solved, q.testsPassed, q.testsTotal, noteViews(q.id));
         }
         List<InterviewViews.Message> msgs = messages.findBySessionIdOrderById(s.id).stream()
                 .map(m -> new InterviewViews.Message(m.id, m.role, m.kind, m.content, m.spoken, m.createdAt.toEpochMilli())).toList();

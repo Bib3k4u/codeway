@@ -23,6 +23,7 @@ class InterviewServiceTest {
     @Autowired InterviewQuestionRepo questions;
     @Autowired InterviewMessageRepo messages;
     @Autowired InterviewSnapshotRepo snapshots;
+    @Autowired InterviewNoteRepo notes;
     @Autowired InterviewProblemRepo problems;
 
     static final Long USER = 7L;
@@ -53,9 +54,9 @@ class InterviewServiceTest {
         interviewer = mock(InterviewerService.class);
         reports = mock(InterviewReportService.class);
         when(interviewer.available()).thenReturn(true);
-        when(interviewer.reply(any(), any(), any(), any(), anyString(), anyBoolean(), any(), anyLong(), anyInt(), any()))
+        when(interviewer.reply(any(), any(), any(), any(), anyString(), anyBoolean(), any(), anyLong(), anyInt(), any(), any()))
                 .thenReturn(new InterviewerService.Reply("What is your approach?", false, "approach", true));
-        service = new InterviewService(sessions, questions, messages, snapshots, problems, bank, interviewer, reports, new LocalRunner(), 2, clock);
+        service = new InterviewService(sessions, questions, messages, snapshots, notes, problems, bank, interviewer, reports, new LocalRunner(), 2, clock);
     }
 
     private InterviewViews.Session begin(int minutes) {
@@ -207,14 +208,14 @@ class InterviewServiceTest {
     @Test void aMessageGoesToTheInterviewerWithTheCodeAndTheReplyIsStored() {
         var v = begin(30);
         var after = service.message(USER, v.id(), "Can the array be empty?", false, solved());
-        verify(interviewer).reply(any(), any(), any(), any(), eq("Can the array be empty?"), eq(false), argThat((Map<String, String> m) -> m.get("Solution.java").equals(InterviewProblemServiceTest.REFERENCE)), anyLong(), eq(1), any());
+        verify(interviewer).reply(any(), any(), any(), any(), eq("Can the array be empty?"), eq(false), argThat((Map<String, String> m) -> m.get("Solution.java").equals(InterviewProblemServiceTest.REFERENCE)), anyLong(), eq(1), any(), any());
         var roles = after.messages().stream().map(InterviewViews.Message::role).toList();
         assertEquals(List.of("interviewer", "candidate", "interviewer"), roles);
         assertEquals("What is your approach?", after.messages().get(2).text());
     }
 
     @Test void aHintReplyCountsAgainstTheCandidate() {
-        when(interviewer.reply(any(), any(), any(), any(), anyString(), anyBoolean(), any(), anyLong(), anyInt(), any()))
+        when(interviewer.reply(any(), any(), any(), any(), anyString(), anyBoolean(), any(), anyLong(), anyInt(), any(), any()))
                 .thenReturn(new InterviewerService.Reply("Think about what you need to remember as you scan.", true, "approach", true));
         var v = begin(30);
         var after = service.message(USER, v.id(), "I'm stuck, can I have a hint?", true, null);
@@ -335,7 +336,7 @@ class InterviewServiceTest {
         service.next(USER, v.id());
         service.message(USER, v.id(), "Is the array sorted?", false, null);
         var overview = org.mockito.ArgumentCaptor.forClass(List.class);
-        verify(interviewer).reply(any(), any(), any(), any(), eq("Is the array sorted?"), anyBoolean(), any(), anyLong(), eq(2), overview.capture());
+        verify(interviewer).reply(any(), any(), any(), any(), eq("Is the array sorted?"), anyBoolean(), any(), anyLong(), eq(2), overview.capture(), any());
         @SuppressWarnings("unchecked") List<InterviewerPrompts.Overview> all = overview.getValue();
         assertEquals(2, all.size());
         assertEquals("Tallest tower", all.get(0).title());
@@ -349,5 +350,86 @@ class InterviewServiceTest {
         long marked = java.util.Arrays.stream(InterviewService.class.getDeclaredConstructors())
                 .filter(c -> c.isAnnotationPresent(org.springframework.beans.factory.annotation.Autowired.class)).count();
         assertEquals(1, marked);
+    }
+
+    // ---- the shared notes pad ----
+    @Test void theCandidateWritesAnEditsAndDeletesTheirOwnNotes() {
+        var v = begin(30);
+        var pad = service.addNote(USER, v.id(), "two pointers, O(n)", "note", null);
+        assertEquals(1, pad.size());
+        assertEquals("you", pad.get(0).author());
+        assertEquals("note", pad.get(0).kind());
+        Long id = pad.get(0).id();
+        pad = service.addNote(USER, v.id(), "[2,7,11] target 9", "dryrun", null);
+        assertEquals("dryrun", pad.get(1).kind());
+        pad = service.editNote(USER, v.id(), id, "two pointers on a sorted array");
+        assertEquals("two pointers on a sorted array", pad.get(0).text());
+        pad = service.addNote(USER, v.id(), "why not a map?", "reply", id);
+        assertEquals(3, pad.size());
+        pad = service.deleteNote(USER, v.id(), id);
+        assertEquals(1, pad.size(), "deleting a note takes its thread with it");
+        assertEquals("dryrun", pad.get(0).kind());
+        assertEquals(1, service.view(USER, v.id()).current().notes().size(), "the pad comes with the session view");
+    }
+
+    @Test void notesBelongToTheirOwnerAndHaveLimits() {
+        var v = begin(30);
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.addNote(99L, v.id(), "x", "note", null)).getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> service.addNote(USER, v.id(), "x".repeat(4_001), "note", null)).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.addNote(USER, v.id(), "hi", "reply", 12345L)).getStatusCode());
+        for (int i = 0; i < 40; i++) service.addNote(USER, v.id(), "n" + i, "note", null);
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> service.addNote(USER, v.id(), "one more", "note", null)).getStatusCode());
+    }
+
+    @Test void theInterviewersBlocksAreReadOnlyForTheCandidate() {
+        var v = begin(30);
+        when(interviewer.reply(any(), any(), any(), any(), anyString(), anyBoolean(), any(), anyLong(), anyInt(), any(), any()))
+                .thenReturn(new InterviewerService.Reply("Try this example on your notes.", false, "approach", true,
+                        List.of(new InterviewerService.NoteAction("add", null, "dryrun", "Trace [3,1,4] with k=2", null))));
+        var after = service.message(USER, v.id(), "Let me write down my idea", false, null);
+        var block = after.current().notes().get(0);
+        assertEquals("sam", block.author());
+        assertEquals("dryrun", block.kind());
+        assertEquals("todo", block.status());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.editNote(USER, v.id(), block.id(), "changed")).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.deleteNote(USER, v.id(), block.id())).getStatusCode());
+        var pad = service.addNote(USER, v.id(), "[3,1,4] -> window sums 4, 5", "reply", block.id());
+        assertEquals("answered", pad.get(0).status(), "replying to the interviewer's dry run marks it answered");
+    }
+
+    @Test void theInterviewerChecksADryRunAndAnswersInTheThread() {
+        var v = begin(30);
+        var block = service.addNote(USER, v.id(), "[1,2] k=1", "dryrun", null).get(0);
+        when(interviewer.reply(any(), any(), any(), any(), anyString(), anyBoolean(), any(), anyLong(), anyInt(), any(), any()))
+                .thenReturn(new InterviewerService.Reply("Your trace has a slip in step two.", false, "coding", true,
+                        List.of(new InterviewerService.NoteAction("reply", block.id(), null, "Step 2: left should still be 0 here.", "retry"),
+                                new InterviewerService.NoteAction("reply", 987654L, null, "a block that does not exist", null))));
+        var pad = service.message(USER, v.id(), "check my dry run", false, null).current().notes();
+        assertEquals(2, pad.size(), "the action on a block that does not exist is dropped");
+        assertEquals("retry", pad.get(0).status());
+        assertEquals("sam", pad.get(1).author());
+        assertEquals(block.id(), pad.get(1).parentId());
+        assertEquals("[1,2] k=1", pad.get(0).text(), "the candidate's own text is never rewritten");
+    }
+
+    @Test void theInterviewerSeesThePadAndMayReviseOnlyItsOwnBlocks() {
+        var v = begin(30);
+        var mine = service.addNote(USER, v.id(), "my note", "note", null).get(0);
+        var captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        service.message(USER, v.id(), "hello", false, null);
+        verify(interviewer).reply(any(), any(), any(), any(), eq("hello"), anyBoolean(), any(), anyLong(), anyInt(), any(), captor.capture());
+        assertEquals(1, captor.getValue().size());
+        when(interviewer.reply(any(), any(), any(), any(), anyString(), anyBoolean(), any(), anyLong(), anyInt(), any(), any()))
+                .thenReturn(new InterviewerService.Reply("ok", false, "coding", true,
+                        List.of(new InterviewerService.NoteAction("revise", mine.id(), null, "overwritten!", null))));
+        var pad = service.message(USER, v.id(), "again", false, null).current().notes();
+        assertEquals("my note", pad.get(0).text(), "revise only works on the interviewer's own blocks");
+    }
+
+    @Test void notesAreOnlyForTheQuestionBeingWorkedOn() {
+        var v = begin(30);
+        service.addNote(USER, v.id(), "on the first question", "note", null);
+        service.end(USER, v.id());
+        assertThrows(ResponseStatusException.class, () -> service.addNote(USER, v.id(), "too late", "note", null));
     }
 }

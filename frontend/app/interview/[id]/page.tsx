@@ -1,17 +1,19 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Lightbulb, Loader2, Maximize2, Mic, MicOff, Minimize2, Play, Send, Square, Target, Terminal, Volume2, VolumeX, XCircle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Lightbulb, Loader2, Maximize2, Mic, MicOff, Minimize2, NotebookPen, Play, Send, Square, Target, Terminal, Volume2, VolumeX, XCircle } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import CodeEditor from "@/components/CodeEditor";
 import CoffeeLoader, { INTERVIEW_COPY } from "@/components/CoffeeLoader";
 import Confetti from "@/components/Confetti";
 import Markdown from "@/components/Markdown";
+import Notes from "./Notes";
 import Splitter from "@/components/Splitter";
 import { ApiError, type Files } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { clock, ivApi, starterCall, useCountdown, useSpeaker, useSpeechToText, type IvCustomResult, type IvMessage, type IvResult, type IvSession, type ReportQuestion, type Score } from "@/lib/interview";
+import { clock, ivApi, useCountdown, useSpeaker, useSpeechToText, type IvCustomResult, type IvMessage, type IvNote, type IvResult, type IvSession, type ReportQuestion, type Score } from "@/lib/interview";
+import { buildCall, fieldFor, parseSignature, prefill, type Built, type Field } from "@/lib/customInput";
 import { usePref } from "@/lib/prefs";
 import { useStats } from "@/lib/stats";
 
@@ -85,10 +87,18 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<"cases" | "custom" | "result">("cases");
   const [panelOpen, setPanelOpen] = useState(true);
-  const [custom, setCustom] = useState(() => starterCall(cur.files));
+  // custom input: one box per parameter of the learner's method, filled from the first example; the call is built from them
+  const signature = useMemo(() => parseSignature(files), [files]);
+  const [values, setValues] = useState<Record<string, string>>(() => { const sg = parseSignature(cur.files); return sg ? prefill(sg, cur.problem.examples[0]?.input) : {}; });
+  const [custom, setCustom] = useState("new Solution()");   // only when the method's signature can not be read
+  const fields = useMemo(() => (signature ? signature.params.map(fieldFor) : null), [signature]);
+  const built = useMemo<Built>(() => (signature ? buildCall(signature, values) : { call: custom.trim() || null, errors: {} }), [signature, values, custom]);
   const [customOut, setCustomOut] = useState<IvCustomResult | null>(null);
   const [party, setParty] = useState<"on" | "off" | null>(null);
   const [muted, setMuted] = usePref("ivMute", "0");
+  const [leftTab, setLeftTab] = useState<"problem" | "notes">("problem");
+  const [notes, setNotes] = useState<IvNote[]>(cur.notes ?? []);
+  const flushNotes = useRef<(() => Promise<void>) | null>(null);
   const { refresh: refreshStats } = useStats();
 
   // layout: pane sizes persist between visits; each drag is clamped so no pane can swallow the others
@@ -110,6 +120,15 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
   const toggleFullscreen = () => { if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {}); else void document.documentElement.requestFullscreen?.().catch(() => {}); };
+
+  // the interviewer may write on the pad while answering: a fresh view of the interview carries the pad; a dot shows what has not been looked at yet
+  const serverNotes = cur.notes;
+  const [seenServer, setSeenServer] = useState(serverNotes);
+  if (serverNotes !== seenServer) { setSeenServer(serverNotes); if (serverNotes) setNotes(serverNotes); }
+  const samLatest = notes.reduce((m, n) => (n.author === "sam" ? Math.max(m, n.id) : m), 0);
+  const [seenSam, setSeenSam] = useState(samLatest);
+  const unseen = samLatest > seenSam && leftTab !== "notes";
+  if (leftTab === "notes" && seenSam < samLatest) setSeenSam(samLatest);
 
   const left = useCountdown(s.deadlineAt, s.serverNow);
   const speaker = useSpeaker(muted !== "1", s.id);
@@ -171,13 +190,13 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
     setResult(r); setPanel("result"); setPanelOpen(true);
     if (r.allPassed && !cur.solved) { setParty("on"); refreshStats(); }    // a solved problem counts toward the streak and the calendar
     saved.current = JSON.stringify(files); await sync(); });
-  const tryCustom = () => guard("run", async () => { setCustomOut(await ivApi.custom(s.id, files, custom)); });
+  const tryCustom = () => { if (built.call) void guard("run", async () => { setCustomOut(await ivApi.custom(s.id, files, built.call!)); }); };
   const say = (said: string, spokenIt: boolean) => {
     const t = said.trim();
     if (!t || busy) return;
     stt.stop(); speaker.cancel();
     setText(""); setViaVoice(false); setPending(t);
-    void guard("say", async () => { setS(await ivApi.say(s.id, t, spokenIt, files)); saved.current = JSON.stringify(files); }).finally(() => setPending(null));
+    void guard("say", async () => { await flushNotes.current?.(); setS(await ivApi.say(s.id, t, spokenIt, files)); saved.current = JSON.stringify(files); }).finally(() => setPending(null));
   };
   const switchTo = (index: number) => guard("next", async () => { setS(await ivApi.switchTo(s.id, index, files)); });
   const next = () => guard("next", async () => { setConfirm(null); setS(await ivApi.next(s.id)); });
@@ -241,22 +260,34 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
         </div>
 
         <div ref={wsRef} className="flex min-h-0 flex-1 bg-card max-lg:flex-col">
-          {/* problem */}
-          <section style={{ width: descWidth, maxWidth: "40%" }} aria-label="Problem"
-            className={`${tab === "problem" ? "block" : "hidden"} min-h-0 shrink-0 overflow-y-auto p-4 max-lg:!w-full max-lg:!max-w-full max-lg:flex-1 lg:block`}>
-            <h2 className="text-[17px] font-semibold tracking-tight">{cur.problem.title}</h2>
-            <div className="mb-3 mt-1 text-[12.5px] text-label3">{cur.problem.sampleTests} sample tests to run · {cur.problem.hiddenTests} tests when you submit</div>
-            <Markdown compact>{cur.problem.statementMd}</Markdown>
-            <h3 className="section-title mb-2 mt-5">Examples</h3>
-            <div className="space-y-2.5">
-              {cur.problem.examples.map((e, i) => (
-                <div key={i} className="card p-3 text-[13px]">
-                  <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-label3">Example {i + 1}</div>
-                  <div><span className="text-label3">Input: </span><code className="break-words">{e.input}</code></div>
-                  <div><span className="text-label3">Output: </span><code>{e.output}</code></div>
-                  {e.explanation && <div className="mt-1 text-label2">{e.explanation}</div>}
-                </div>
-              ))}
+          {/* problem and notes */}
+          <section style={{ width: descWidth, maxWidth: "40%" }} aria-label="Problem and notes"
+            className={`${tab === "problem" ? "flex" : "hidden"} min-h-0 shrink-0 flex-col max-lg:!w-full max-lg:!max-w-full max-lg:flex-1 lg:flex`}>
+            <div className="flex h-10 shrink-0 items-center gap-1 border-b border-sep px-2" role="tablist" aria-label="Problem or notes">
+              <button role="tab" aria-selected={leftTab === "problem"} onClick={() => setLeftTab("problem")} className={`btn btn-sm ${leftTab === "problem" ? "btn-secondary" : "btn-ghost"}`}>Problem</button>
+              <button role="tab" aria-selected={leftTab === "notes"} onClick={() => setLeftTab("notes")} className={`btn btn-sm ${leftTab === "notes" ? "btn-secondary" : "btn-ghost"}`} title="Think on paper and dry run your code. Sam can read and write here too.">
+                <NotebookPen size={13} />Notes{notes.length > 0 && <span className="text-label3">{notes.filter((n) => n.parentId === null).length}</span>}
+                {unseen && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-fill)]" aria-label="Sam wrote something" />}
+              </button>
+            </div>
+            <div className={`${leftTab === "problem" ? "block" : "hidden"} min-h-0 flex-1 overflow-y-auto p-4`}>
+              <h2 className="text-[17px] font-semibold tracking-tight">{cur.problem.title}</h2>
+              <div className="mb-3 mt-1 text-[12.5px] text-label3">{cur.problem.sampleTests} sample tests to run · {cur.problem.hiddenTests} tests when you submit</div>
+              <Markdown compact>{cur.problem.statementMd}</Markdown>
+              <h3 className="section-title mb-2 mt-5">Examples</h3>
+              <div className="space-y-2.5">
+                {cur.problem.examples.map((e, i) => (
+                  <div key={i} className="card p-3 text-[13px]">
+                    <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-label3">Example {i + 1}</div>
+                    <div><span className="text-label3">Input: </span><code className="break-words">{e.input}</code></div>
+                    <div><span className="text-label3">Output: </span><code>{e.output}</code></div>
+                    {e.explanation && <div className="mt-1 text-label2">{e.explanation}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className={`${leftTab === "notes" ? "block" : "hidden"} min-h-0 flex-1`}>
+              <Notes id={s.id} notes={notes} onNotes={setNotes} askSam={(t) => { void say(t, false); }} askDisabled={busy !== null || !s.interviewerOnline} flushRef={flushNotes} />
             </div>
           </section>
           <div className="flex max-lg:hidden"><Splitter orientation="vertical" label="Resize the problem" onMove={moveDesc} onNudge={(d) => setDescW(String(descWidth + d))} onReset={() => setDescW("340")} /></div>
@@ -274,7 +305,7 @@ function ActiveRoom({ s, setS, reload }: { s: IvSession; setS: (s: IvSession) =>
             </div>
             {panelOpen && <Splitter orientation="horizontal" label="Resize the console" onMove={moveConsole} onNudge={(d) => setConsoleH(String(consoleHeight - d))} onReset={() => setConsoleH("220")} />}
             <Console open={panelOpen} height={consoleHeight} onToggle={() => setPanelOpen((o) => !o)} tab={panel} onTab={setPanel} examples={cur.problem.examples} result={result} error={error}
-              custom={custom} onCustom={setCustom} customOut={customOut} onTry={tryCustom} busy={busy === "run" || busy === "submit"} />
+              fields={fields} values={values} onValues={setValues} built={built} custom={custom} onCustom={setCustom} customOut={customOut} onTry={tryCustom} busy={busy === "run" || busy === "submit"} />
           </section>
           <div className="flex max-lg:hidden"><Splitter orientation="vertical" label="Resize the interviewer" onMove={moveChat} onNudge={(d) => setChatW(String(chatWidth - d))} onReset={() => setChatW("340")} /></div>
 
@@ -345,9 +376,9 @@ function Bubble({ m, onSpeak }: { m: IvMessage; onSpeak?: () => void }) {
 }
 
 /** The panel under the editor: the public test cases, a place to try your own call, and what the last run or submit said. */
-function Console({ open, height, onToggle, tab, onTab, examples, result, error, custom, onCustom, customOut, onTry, busy }: {
+function Console({ open, height, onToggle, tab, onTab, examples, result, error, fields, values, onValues, built, custom, onCustom, customOut, onTry, busy }: {
   open: boolean; height: number; onToggle: () => void; tab: "cases" | "custom" | "result"; onTab: (t: "cases" | "custom" | "result") => void;
-  examples: IvProblemExamples; result: IvResult | null; error: string | null; custom: string; onCustom: (v: string) => void;
+  examples: IvProblemExamples; result: IvResult | null; error: string | null; fields: Field[] | null; values: Record<string, string>; onValues: (v: Record<string, string>) => void; built: Built; custom: string; onCustom: (v: string) => void;
   customOut: IvCustomResult | null; onTry: () => void; busy: boolean;
 }) {
   const tabs: ["cases" | "custom" | "result", string][] = [["cases", "Test cases"], ["custom", "Custom input"], ["result", "Result"]];
@@ -386,16 +417,38 @@ function Console({ open, height, onToggle, tab, onTab, examples, result, error, 
             </div>
           )}
           {tab === "custom" && (
-            <div className="space-y-2">
-              <div className="text-[12px] text-label3">Call your code with any input. One expression prints its value; several statements run as written. Not graded.</div>
-              <textarea className="input w-full resize-y rounded-lg p-2.5 font-mono text-[12.5px]" rows={3} value={custom} spellCheck={false} onChange={(e) => onCustom(e.target.value)}
-                onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); onTry(); } }} aria-label="Custom input" />
-              <button className="btn btn-secondary btn-sm" onClick={onTry} disabled={busy || !custom.trim()}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}Run input</button>
+            <div className="space-y-2.5">
+              <div className="text-[12px] text-label3">Try your code on your own input. Type each value the way the examples show it. This is not graded.</div>
+              {fields ? (
+                fields.length === 0 ? <div className="text-label2">This method takes no input.</div> : fields.map((f) => {
+                  const err = built.errors[f.name], v = values[f.name] ?? "";
+                  return (
+                    <label key={f.name} className="block">
+                      <span className="mb-1 flex items-baseline gap-2 text-[12.5px]"><span className="font-semibold">{f.name}</span><span className="text-label3">{f.label}{f.kind !== "boolean" && f.hint !== f.label ? ` · ${f.hint}` : ""}</span></span>
+                      {f.kind === "boolean" ? (
+                        <select className="input h-9 rounded-lg px-2.5 font-mono text-[12.5px]" value={v || "false"} onChange={(e) => onValues({ ...values, [f.name]: e.target.value })}><option>true</option><option>false</option></select>
+                      ) : (
+                        <input className={`input h-9 w-full rounded-lg px-2.5 font-mono text-[12.5px] ${err && v.trim() ? "!border-[var(--red)]" : ""}`} value={v} spellCheck={false} placeholder={f.placeholder} aria-invalid={!!err && !!v.trim()}
+                          onChange={(e) => onValues({ ...values, [f.name]: e.target.value })}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onTry(); } }} />
+                      )}
+                      {err && v.trim() && <span className="mt-0.5 block text-[12px] text-bad">{err}</span>}
+                    </label>
+                  );
+                })
+              ) : (
+                <>
+                  <div className="text-[12px] text-label3">Your method&apos;s signature could not be read, so write the call yourself, like new Solution().name(…).</div>
+                  <textarea className="input w-full resize-y rounded-lg p-2.5 font-mono text-[12.5px]" rows={3} value={custom} spellCheck={false} onChange={(e) => onCustom(e.target.value)}
+                    onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); onTry(); } }} aria-label="Custom input" />
+                </>
+              )}
+              <button className="btn btn-secondary btn-sm" onClick={onTry} disabled={busy || !built.call}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}Run</button>
               {customOut && (
                 <div className="space-y-1">
                   {!customOut.compiled && customOut.diagnostics.map((d, i) => <div key={i} className="font-mono text-[12px] text-bad">{d.file ? `${d.file}:${d.line}  ` : ""}{d.message}</div>)}
                   {customOut.timedOut && <div className="text-bad">It ran out of time.</div>}
-                  {customOut.stdout && <pre className="whitespace-pre-wrap rounded-md bg-[var(--fill)] p-2 font-mono text-[12px]">{customOut.stdout}</pre>}
+                  {customOut.stdout && <><div className="text-[11.5px] font-semibold uppercase tracking-wide text-label3">Output</div><pre className="whitespace-pre-wrap rounded-md bg-[var(--fill)] p-2 font-mono text-[12px]">{customOut.stdout}</pre></>}
                   {customOut.stderr && customOut.compiled && <pre className="whitespace-pre-wrap rounded-md bg-[var(--fill)] p-2 font-mono text-[12px] text-bad">{customOut.stderr}</pre>}
                 </div>
               )}
@@ -510,6 +563,21 @@ function QuestionReport({ q }: { q: ReportQuestion }) {
       <p className="text-[14px] leading-relaxed">{q.feedback}</p>
       {q.complexityClaimed && <p className="text-[13px] text-label2">You said: <span className="font-medium">{q.complexityClaimed}</span>{q.complexityCorrect === true ? " (correct)" : q.complexityCorrect === false ? " (not quite)" : ""}</p>}
       <div className="grid gap-3 sm:grid-cols-2"><ListCard title="Did well" items={q.strengths ?? []} /><ListCard title="Improve" items={q.improvements ?? []} /></div>
+      {!!q.pad?.length && (
+        <details className="text-[13.5px]"><summary className="cursor-pointer font-medium">Your notes pad ({q.pad.filter((n) => n.parentId === null).length})</summary>
+          <div className="mt-2 space-y-2">
+            {q.pad.filter((n) => n.parentId === null).map((b) => (
+              <div key={b.id} className="rounded-lg border border-sep p-2.5">
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-label3">{b.author === "sam" ? "Sam" : "You"} · {b.kind === "dryrun" ? "dry run" : "note"}{b.status ? ` · ${b.status}` : ""}</div>
+                <pre className="whitespace-pre-wrap break-words font-mono text-[12.5px]">{b.text}</pre>
+                {q.pad!.filter((r) => r.parentId === b.id).map((r) => (
+                  <div key={r.id} className="mt-1.5 border-l-2 border-sep pl-2 text-[12.5px]"><span className="font-semibold">{r.author === "sam" ? "Sam" : "You"}: </span><span className="whitespace-pre-wrap break-words font-mono">{r.text}</span></div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
       {q.reference && (
         <details className="text-[13.5px]"><summary className="cursor-pointer font-medium">Reference solution and notes</summary>
           <div className="mt-2 space-y-2">

@@ -50,7 +50,7 @@ class InterviewerServiceTest {
         var service = new InterviewerService(ai, quota);
         InterviewSession s = new InterviewSession(); s.durationMin = 30;
         InterviewQuestion q = new InterviewQuestion(); q.idx = 0; q.id = 1L; q.startedAt = java.time.Instant.now();
-        var reply = service.reply(s, InterviewProblemServiceTest.problem(), q, List.of(), "hello", false, Map.of("Solution.java", "x"), 1200, 1, List.of());
+        var reply = service.reply(s, InterviewProblemServiceTest.problem(), q, List.of(), "hello", false, Map.of("Solution.java", "x"), 1200, 1, List.of(), List.of());
         assertEquals("ok", reply.text());
         assertEquals(1, s.aiCalls);
         verify(ai).converse(same(quota), anyString(), anyString(), anyList(), eq(true));
@@ -61,7 +61,7 @@ class InterviewerServiceTest {
         when(ai.isConfigured()).thenReturn(true);
         var service = new InterviewerService(ai, new InterviewQuota(80, 600));
         InterviewSession s = new InterviewSession(); s.aiCalls = InterviewerService.MAX_AI_CALLS_PER_INTERVIEW;
-        var reply = service.reply(s, InterviewProblemServiceTest.problem(), new InterviewQuestion(), List.of(), "hi", false, Map.of(), 100, 1, List.of());
+        var reply = service.reply(s, InterviewProblemServiceTest.problem(), new InterviewQuestion(), List.of(), "hi", false, Map.of(), 100, 1, List.of(), List.of());
         assertFalse(reply.fromModel());
         verify(ai, never()).converse(any(), anyString(), anyString(), anyList(), anyBoolean());
     }
@@ -73,7 +73,7 @@ class InterviewerServiceTest {
         when(ai.converse(any(), anyString(), anyString(), anyList(), anyBoolean())).thenThrow(new AiClient.QuotaExceeded("limit"));
         InterviewSession s = new InterviewSession(); s.durationMin = 30;
         InterviewQuestion q = new InterviewQuestion(); q.startedAt = java.time.Instant.now();
-        var reply = new InterviewerService(ai, new InterviewQuota(1, 1)).reply(s, InterviewProblemServiceTest.problem(), q, List.of(), "hi", false, Map.of("Solution.java", ""), 100, 1, List.of());
+        var reply = new InterviewerService(ai, new InterviewQuota(1, 1)).reply(s, InterviewProblemServiceTest.problem(), q, List.of(), "hi", false, Map.of("Solution.java", ""), 100, 1, List.of(), List.of());
         assertFalse(reply.fromModel());
         assertFalse(reply.hint());
     }
@@ -109,7 +109,7 @@ class InterviewerServiceTest {
         InterviewMessage switched = msg(2L, InterviewMessage.EVENT, "switch", "The candidate switched to problem 2 of 3: Frequent flyers");
         InterviewMessage onSecond = msg(2L, InterviewMessage.CANDIDATE, "chat", "Is the input sorted?");
         new InterviewerService(ai, new InterviewQuota(1, 1)).reply(s, InterviewProblemServiceTest.problem(), q, List.of(onFirst, firstRun, switched, onSecond), "And duplicates?", false,
-                Map.of("Solution.java", "x"), 900, 3, List.of(ov(1, 1, "Tallest tower", false), ov(2, 2, "Frequent flyers", true)));
+                Map.of("Solution.java", "x"), 900, 3, List.of(ov(1, 1, "Tallest tower", false), ov(2, 2, "Frequent flyers", true)), List.of());
         @SuppressWarnings("unchecked") List<AiClient.Msg> history = sent.getValue();
         String all = history.stream().map(AiClient.Msg::content).reduce("", (a, b) -> a + "\n" + b);
         assertTrue(all.contains("(Problem 1: Tallest tower) I think a hash map works here"), "a line about another problem says which");
@@ -123,5 +123,29 @@ class InterviewerServiceTest {
         InterviewMessage m = new InterviewMessage();
         m.questionId = questionId; m.role = role; m.kind = kind; m.content = text;
         return m;
+    }
+
+    @Test void padActionsAreParsedStrictly() {
+        String raw = "{\"reply\":\"Look at your notes.\",\"hint\":false,\"stage\":\"approach\",\"notes\":["
+                + "{\"op\":\"add\",\"kind\":\"dryrun\",\"text\":\"Trace [1,2,3]\"},"
+                + "{\"op\":\"reply\",\"block\":5,\"text\":\"Slip in step 2\",\"status\":\"retry\"},"
+                + "{\"op\":\"reply\",\"text\":\"no block\"},{\"op\":\"delete\",\"block\":1,\"text\":\"x\"},{\"op\":\"add\",\"text\":\"third\"}]}";
+        var actions = InterviewerService.parse(raw, true).notes();
+        assertEquals(2, actions.size(), "malformed and unknown ones are dropped, and at most two are kept");
+        assertEquals("dryrun", actions.get(0).kind());
+        assertEquals("retry", actions.get(1).status());
+        assertEquals(5L, actions.get(1).block());
+        assertTrue(InterviewerService.parse("{\"reply\":\"hi\"}", true).notes().isEmpty());
+    }
+
+    @Test void thePadIsPartOfWhatTheInterviewerSees() {
+        InterviewNote mine = new InterviewNote(); mine.id = 3L; mine.author = InterviewNote.YOU; mine.kind = InterviewNote.DRYRUN; mine.text = "[2,7] target 9";
+        InterviewNote reply = new InterviewNote(); reply.id = 4L; reply.parentId = 3L; reply.author = InterviewNote.SAM; reply.kind = InterviewNote.REPLY; reply.text = "Check step 1";
+        String turn = InterviewerPrompts.turn("Two sum (1 of 3)", "hello", false, 600, 60, Map.of(), "none", "none", 0, List.of(mine, reply));
+        assertTrue(turn.contains("[NOTES PAD"));
+        assertTrue(turn.contains("#3 [candidate, dry run]"));
+        assertTrue(turn.contains("[2,7] target 9"));
+        assertTrue(turn.contains("reply #4 [you, the interviewer]"));
+        assertTrue(InterviewerPrompts.turn("p", "hi", false, 1, 1, Map.of(), "none", "none", 0, List.of()).contains("empty"));
     }
 }

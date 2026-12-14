@@ -12,9 +12,15 @@ import java.util.*;
 public class InterviewerService {
     static final int MAX_AI_CALLS_PER_INTERVIEW = 70;
     private static final int HISTORY_MESSAGES = 30;
+    static final int MAX_NOTE_ACTIONS = 2;
 
     /** @param hint whether this reply gave a hint (counted against the candidate); @param stage where the conversation is */
-    public record Reply(String text, boolean hint, String stage, boolean fromModel) {}
+    public record Reply(String text, boolean hint, String stage, boolean fromModel, List<NoteAction> notes) {
+        public Reply(String text, boolean hint, String stage, boolean fromModel) { this(text, hint, stage, fromModel, List.of()); }
+    }
+
+    /** Something the interviewer wants done on the notes pad: add a block, reply in a block's thread, or rewrite one of its own blocks. */
+    public record NoteAction(String op, Long block, String kind, String text, String status) {}
 
     private final AiClient ai;
     private final InterviewQuota quota;
@@ -24,7 +30,7 @@ public class InterviewerService {
     public boolean available() { return ai.isConfigured(); }
 
     Reply reply(InterviewSession s, InterviewProblem p, InterviewQuestion q, List<InterviewMessage> transcript, String candidateSays, boolean spoken,
-                Map<String, String> files, long secondsLeft, int questionCount, List<InterviewerPrompts.Overview> overview) {
+                Map<String, String> files, long secondsLeft, int questionCount, List<InterviewerPrompts.Overview> overview, List<InterviewNote> notes) {
         if (!ai.isConfigured() || s.aiCalls >= MAX_AI_CALLS_PER_INTERVIEW)
             return new Reply(s.aiCalls >= MAX_AI_CALLS_PER_INTERVIEW
                     ? "We've covered a lot already, so I'll let you work on it now. Keep talking me through your thinking in your head, and run your code when you're ready."
@@ -49,7 +55,7 @@ public class InterviewerService {
         long onQuestion = q.spent(java.time.Instant.now());
         String label = (q.idx + 1) + " of " + questionCount + " - " + p.title;
         history.add(new AiClient.Msg("user", InterviewerPrompts.turn(label, candidateSays, spoken, secondsLeft, onQuestion, files,
-                q.lastRunJson == null ? null : runLine(q.lastRunJson), q.lastSubmitJson == null ? null : submitLine(q.lastSubmitJson), q.hintsUsed)));
+                q.lastRunJson == null ? null : runLine(q.lastRunJson), q.lastSubmitJson == null ? null : submitLine(q.lastSubmitJson), q.hintsUsed, notes)));
         try {
             String raw = ai.converse(quota, ai.hintModel(), InterviewerPrompts.system(p, s.durationMin, q.idx + 1, questionCount, q.hintsUsed, overview), history, true);
             s.aiCalls++;
@@ -67,11 +73,28 @@ public class InterviewerService {
             JsonNode n = Json.M.readTree(raw);
             String text = n.path("reply").asText("").strip();
             if (text.isEmpty()) throw new IllegalStateException("empty reply");
-            return new Reply(text, hintsLeft && n.path("hint").asBoolean(false), n.path("stage").asText("coding"), true);
+            return new Reply(text, hintsLeft && n.path("hint").asBoolean(false), n.path("stage").asText("coding"), true, actions(n.path("notes")));
         } catch (Exception e) {
             String text = raw == null ? "" : raw.strip();
             return new Reply(text.isEmpty() ? "Could you say that again?" : text, false, "coding", true);
         }
+    }
+
+    /** The pad actions in a reply: only well-formed ones, at most {@link #MAX_NOTE_ACTIONS}; what each may touch is checked again when it is applied. */
+    static List<NoteAction> actions(JsonNode n) {
+        List<NoteAction> out = new ArrayList<>();
+        if (!n.isArray()) return out;
+        for (JsonNode a : n) {
+            if (out.size() >= MAX_NOTE_ACTIONS) break;
+            String op = a.path("op").asText(""), text = a.path("text").asText("").strip();
+            if (text.isEmpty() || !List.of("add", "reply", "revise").contains(op)) continue;
+            Long block = a.path("block").canConvertToLong() && a.path("block").asLong() > 0 ? a.path("block").asLong() : null;
+            if (!op.equals("add") && block == null) continue;
+            String kind = "dryrun".equals(a.path("kind").asText()) ? InterviewNote.DRYRUN : InterviewNote.NOTE;
+            String status = a.path("status").asText("");
+            out.add(new NoteAction(op, block, kind, text, List.of("checked", "retry").contains(status) ? status : null));
+        }
+        return out;
     }
 
     private static String runLine(String json) {

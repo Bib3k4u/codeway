@@ -13,6 +13,7 @@ public class InterviewController {
     public record CodeReq(Map<String, String> files) {}
     public record CustomReq(Map<String, String> files, String code) {}
     public record SwitchReq(Integer index, Map<String, String> files) {}
+    public record NoteReq(String text, String kind, Long parentId) {}
     public record MessageReq(String text, Boolean spoken, Map<String, String> files) {}
 
     private final InterviewService interviews;
@@ -74,6 +75,16 @@ public class InterviewController {
         return org.springframework.http.ResponseEntity.ok().contentType(org.springframework.http.MediaType.parseMediaType(audio.contentType()))
                 .header("Cache-Control", "no-store").body(audio.bytes());
     }
+
+    /** The shared notes pad of the question the candidate is on. Each call answers with the whole pad. */
+    @PostMapping("/{id}/notes")
+    public java.util.List<InterviewViews.Note> addNote(HttpServletRequest req, @PathVariable Long id, @RequestBody NoteReq body) { return interviews.addNote(uid(req), id, body.text(), body.kind(), body.parentId()); }
+
+    @PutMapping("/{id}/notes/{noteId}")
+    public java.util.List<InterviewViews.Note> editNote(HttpServletRequest req, @PathVariable Long id, @PathVariable Long noteId, @RequestBody NoteReq body) { return interviews.editNote(uid(req), id, noteId, body.text()); }
+
+    @DeleteMapping("/{id}/notes/{noteId}")
+    public java.util.List<InterviewViews.Note> deleteNote(HttpServletRequest req, @PathVariable Long id, @PathVariable Long noteId) { return interviews.deleteNote(uid(req), id, noteId); }
 
     @PostMapping("/{id}/next")
     public InterviewViews.Session next(HttpServletRequest req, @PathVariable Long id) { return interviews.next(uid(req), id); }
